@@ -79,6 +79,32 @@ COMMIT;
     if(@($pair|Where-Object{$_.code -eq 200}).Count -ne 1 -or @($pair|Where-Object{$_.code -eq 409}).Count -ne 1){throw 'Two orders overspent one wallet.'}
     $payment=($pair|Where-Object{$_.code -eq 200}).body.data;$id=$payment.orderId
     if($payment.paymentUrl -notmatch '/payment/mock-checkout'){throw 'Mock provider required.'}
+    $overviewPath="/wash-order/$id/payment-overview"
+    Assert-Status 401 Get $overviewPath $null $null
+    Assert-Status 403 Get $overviewPath $null $customer
+    $overview=(Call-Api Get $overviewPath $null $admin).data
+    $merchantOverview=(Call-Api Get $overviewPath $null $sessions.Merchant.accessToken).data
+    $customerSummary=(Call-Api Get "/payment/orders/$id/summary" $null $customer).data
+    if($overview.points.held -ne 36000 -or $overview.points.redeemed -ne 0 -or $overview.obligationSettled -or
+       $overview.totals.cashPaid -ne 0 -or $overview.totals.cashOutstandingAfterPoints -ne 144000 -or
+       $overview.totals.cashTargetTotal -ne 144000 -or $overview.totals.grossOutstanding -ne $customerSummary.outstanding -or
+       $merchantOverview.totals.cashTargetTotal -ne $overview.totals.cashTargetTotal){throw 'Staff overview diverged from held points or customer obligations.'}
+    if(($overview|ConvertTo-Json -Depth 15) -match '"(?:paymentUrl|quoteToken|availablePoints|customerId)"'){throw 'Staff overview exposed checkout or wallet fields.'}
+    $originalStorage=(Sql "SELECT storage_workflow_version || '|' || accumulated_storage_fee FROM washgo.orders WHERE id='$id';").Trim().Split('|')
+    Sql "UPDATE washgo.orders SET status=13,storage_workflow_version=1,accumulated_storage_fee=400000 WHERE id='$id';"|Out-Null
+    try {
+        $withStorage=(Call-Api Get $overviewPath $null $admin).data
+        if($withStorage.sessions[0].cashAmount -ne 144000 -or $withStorage.totals.cashOutstandingAfterPoints -ne 544000){
+            throw 'Laundry session replaced the outstanding amount for the whole order.'
+        }
+    } finally {
+        Sql "UPDATE washgo.orders SET status=8,storage_workflow_version=$($originalStorage[0]),accumulated_storage_fee=$($originalStorage[1]) WHERE id='$id';"|Out-Null
+    }
+    $other=$a.id
+    if($other -eq $id){$other=$b.id}
+    Sql "UPDATE washgo.orders SET merchant_id=NULL WHERE id='$other';"|Out-Null
+    try { Assert-Status 404 Get "/wash-order/$other/payment-overview" $null $sessions.Merchant.accessToken }
+    finally { Sql "UPDATE washgo.orders SET merchant_id='$merchantId' WHERE id='$other';"|Out-Null }
     $retry=(Call-Api Post '/payment/create-url' @{orderId=$id;paymentMethod=2;pointsToRedeem=36000} $customer).data
     if($retry.transactionReference -ne $payment.transactionReference){throw 'Retry duplicated points hold.'}
     Assert-Status 409 Post '/payment/create-url' @{orderId=$id;paymentMethod=2;pointsToRedeem=0} $customer
@@ -98,6 +124,15 @@ COMMIT;
     if(($commissions|Select-Object -First 1).pointsFunding -lt 36000){throw 'Merchant commission omitted WashGo points funding.'}
     $view=(Call-Api Get "/wash-order/$id" $null $admin).data
     if($view.collectedLaundryAmount -ne 180000 -or $view.commissionOnCollected -ne 36000 -or $view.merchantPayoutOnCollected -ne 144000){throw 'Merchant lost payout when Customer used points.'}
+    $overview=(Call-Api Get $overviewPath $null $admin).data
+    if($overview.points.held -ne 0 -or $overview.points.redeemed -ne 36000 -or !$overview.obligationSettled -or
+       $overview.totals.cashOutstandingAfterPoints -ne 0 -or $overview.totals.cashPaid -ne 144000 -or
+       $overview.merchantFinance.cashCollected -ne 144000 -or $overview.merchantFinance.pointsFunded -ne 36000){
+        throw 'Staff overview misclassified redeemed points or attributed cash.'
+    }
+    $listed=(Call-Api Post '/wash-order/filter' @{keyword=$overview.orderCode;page=1;take=20} $admin).list |
+        Where-Object { $_.id -eq $id } | Select-Object -First 1
+    if(!$listed -or $listed.paymentOverview.cashPaid -ne $overview.totals.cashPaid){throw 'Staff list totals diverged from detail.'}
     # Check exact fixture order rather than sums polluted by earlier CI suites.
     $cash=(Sql "SELECT amount FROM washgo.payment_transactions WHERE transaction_reference='$($payment.transactionReference)';").Trim()
     if([decimal]$cash -ne 144000){throw 'Points were recorded as gateway cash.'}
@@ -107,6 +142,11 @@ COMMIT;
     if($refund.pointsAmount -ne 18000 -or $refund.rewardPointsReversed -ne 720){throw 'Second partial refund drifted.'}
     $balance=(Call-Api Get '/customer/loyalty/balance' $null $customer).data
     if($balance.totalPoints -ne 50000){throw 'Full refund did not restore initial wallet.'}
+    $overview=(Call-Api Get $overviewPath $null $admin).data
+    if($overview.points.returned -ne 36000 -or $overview.points.netRedeemed -ne 0 -or
+       $overview.refunds.refundedAmount -ne 144000 -or $overview.merchantFinance.cashRefunded -ne 144000){
+        throw 'Staff overview misclassified cash or points refunds.'
+    }
     $failedOrder=New-LoyaltyOrder
     $failed=(Call-Api Post '/payment/create-url' @{orderId=$failedOrder.id;paymentMethod=2;pointsToRedeem=1000} $customer).data
     Assert-Status 400 Post '/payment/callback' @{orderId=$failedOrder.id;transactionReference=$failed.transactionReference;success=$false} $admin

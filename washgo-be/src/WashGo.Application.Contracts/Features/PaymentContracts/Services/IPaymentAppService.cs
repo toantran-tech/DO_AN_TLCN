@@ -12,6 +12,8 @@ namespace WashGo.Application.Contracts.Features.PaymentContracts.Services
 {
     public interface IPaymentAppService : IApplicationService
     {
+        Task<BaseResponse<OrderPaymentOverviewDto>> GetOrderPaymentOverviewAsync(Guid orderId);
+        Task<Dictionary<Guid, OrderPaymentOverviewTotals>> GetOrderPaymentOverviewTotalsAsync(Guid[] orderIds);
         Task<BaseResponse<OrderPaymentSummaryDto>> GetOrderPaymentSummaryAsync(Guid orderId, long pointsToRedeem);
         Task<BaseResponse<PaymentResultDto>> CreateCombinedPaymentAsync(CreatePaymentCommand command);
         Task<BaseResponse<PaymentSessionDto?>> GetActiveSessionAsync(Guid orderId, PaymentPurpose purpose);

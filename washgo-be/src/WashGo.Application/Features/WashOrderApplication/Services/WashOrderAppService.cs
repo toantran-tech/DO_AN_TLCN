@@ -2,6 +2,7 @@ using WashGo.Application.Features.AuditApplication.Services;
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using WashGo.Application.Contracts.Features.PaymentContracts.Services;
 using System.Security.Cryptography;
 using System.Text;
 using System.Threading.Tasks;
@@ -240,6 +241,12 @@ namespace WashGo.Application.Features.WashOrderApplication.Services
             await _enricher.FillAsync(list, scope.Role);
             await _media.FillAsync(list, scope.Role);
             await LazyServiceProvider.LazyGetRequiredService<OrderFinanceEnricher>().FillAsync(list, scope.Role);
+            if (scope.Role is "Admin" or "Merchant")
+            {
+                var payment = LazyServiceProvider.LazyGetRequiredService<IPaymentAppService>();
+                var totals = await payment.GetOrderPaymentOverviewTotalsAsync(list.Select(x => x.Id).ToArray());
+                foreach (var dto in list) dto.PaymentOverview = totals.GetValueOrDefault(dto.Id);
+            }
             foreach (var dto in list) RedactStaffData(dto, scope);
             return Success(list, total, query.Page, query.Take, total > 0 ? null : scope.Role switch
             {
