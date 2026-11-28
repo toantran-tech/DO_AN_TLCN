@@ -32,7 +32,9 @@ namespace WashGo.Application.Features.WashOrderApplication.Services
         private sealed class Tx
         {
             public Guid OrderId { get; init; }
-            public decimal Amount { get; init; }
+            public decimal Cash { get; init; }
+            public long Points { get; init; }
+            public decimal Amount => Cash + Points;
             public decimal? Rate { get; init; }
             public Guid? SettlementId { get; init; }
             public bool Refund { get; init; }
@@ -52,12 +54,12 @@ namespace WashGo.Application.Features.WashOrderApplication.Services
             var rateOf = orders.ToDictionary(x => x.Id, x => x.CommissionRateApplied);
             var txs = await _executer.ToListAsync((await _paymentRepo.GetQueryableAsync()).RevenueAllocations()
                 .Where(p => ids.Contains(p.OrderId) && p.Purpose == PaymentPurpose.Order && p.CompletedAt != null)
-                .Select(p => new Tx { OrderId = p.OrderId, Amount = p.Amount + p.Points, SettlementId = p.SettlementId,
+                .Select(p => new Tx { OrderId = p.OrderId, Cash = p.Amount, Points = p.Points, SettlementId = p.SettlementId,
                     Rate = p.FinancialSnapshotBasis != null ? p.CommissionRateSnapshot : null,
                     MerchantId = p.FinancialSnapshotBasis != null ? p.MerchantIdSnapshot : null }));
             txs.AddRange(await _executer.ToListAsync((await _refundRepo.GetQueryableAsync())
                 .Where(r => ids.Contains(r.OrderId) && !r.IsDeleted && !r.IsExcessPayment && r.Status == RefundRequestStatus.Refunded)
-                .Select(r => new Tx { OrderId = r.OrderId, Amount = r.Amount + r.PointsAmount, SettlementId = r.SettlementId, Refund = true,
+                .Select(r => new Tx { OrderId = r.OrderId, Cash = r.Amount, Points = r.PointsAmount, SettlementId = r.SettlementId, Refund = true,
                     Rate = r.FinancialSnapshotBasis != null ? r.CommissionRateSnapshot : null,
                     MerchantId = r.FinancialSnapshotBasis != null ? r.MerchantIdSnapshot : null })));
             var settlementIds = txs.Where(x => x.SettlementId.HasValue).Select(x => x.SettlementId!.Value).Distinct().ToList();
@@ -87,6 +89,10 @@ namespace WashGo.Application.Features.WashOrderApplication.Services
                     : settled.Count == mine.Count ? "Settled"
                     : settled.Count > 0 ? "Adjusted"
                     : back > 0m ? "Adjusted" : "Collected";
+                order.MerchantFinance = new(mine.Where(x => !x.Refund).Sum(x => x.Cash),
+                    mine.Where(x => !x.Refund).Sum(x => x.Points),
+                    mine.Where(x => x.Refund).Sum(x => x.Cash), mine.Where(x => x.Refund).Sum(x => x.Points),
+                    collected - back, order.CommissionOnCollected, order.MerchantPayoutOnCollected, order.FinancialStatus);
             }
         }
     }

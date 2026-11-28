@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using WashGo.Application.Contracts.Features.PaymentContracts.Results;
 using WashGo.Domain.Shared.Enums;
 
 namespace WashGo.Application.Contracts.Features.WashOrderContracts.Results
@@ -89,6 +90,8 @@ namespace WashGo.Application.Contracts.Features.WashOrderContracts.Results
         /// <summary>Thực nhận tạm tính trên FinalAmount = FinalAmount − hoa hồng tạm tính; null khi chưa có tỷ lệ chốt.</summary>
         public decimal? MerchantNetAmount => CommissionAmount.HasValue ? Math.Max(0m, CommissionBaseAmount - CommissionAmount.Value) : null;
         /// <summary>Tiền giặt khách đã thanh toán thành công (Admin/Merchant).</summary>
+        public OrderPaymentOverviewTotals? PaymentOverview { get; set; }
+        public OrderPaymentOverviewFinance? MerchantFinance { get; set; }
         public decimal? CollectedLaundryAmount { get; set; }
         /// <summary>Tiền đã hoàn cho khách (Admin/Merchant).</summary>
         public decimal? RefundedAmount { get; set; }

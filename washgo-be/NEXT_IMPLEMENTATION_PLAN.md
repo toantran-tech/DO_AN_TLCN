@@ -979,3 +979,12 @@ Bàn giao/hướng dẫn chạy: [PAYMENT_CONCURRENCY_API_REVIEW.md](docs/PAYMEN
 - [ ] Chạy test HTTP/unit và build Docker, nghiệm thu cùng FE. Các dấu tick xác nhận source đã bổ sung.
 
 Chi tiết và ma trận legacy tại [MERCHANT_PROFILE_SCHEDULE_SNAPSHOT_PLAN_20261128.md](docs/MERCHANT_PROFILE_SCHEDULE_SNAPSHOT_PLAN_20261128.md). Snapshot lưu JSON trong cột hiện có, không phát sinh migration schema.
+
+## Bảng kê thanh toán Admin/Merchant — 28/11/2026
+
+- [x] API chi tiết chỉ đọc và tổng gọn theo lô cho danh sách.
+- [x] Dùng chung bộ tính nghĩa vụ Customer, phân tách điểm giữ, điểm đã dùng, tiền mặt, phí, hoàn và tài chính Merchant.
+- [x] Mở rộng smoke loyalty đã có trong CI. Build BE và kiểm tra cú pháp script.
+- [ ] Nghiệm thu HTTP bằng runner CI và tích hợp FE.
+
+Bàn giao [ORDER_PAYMENT_OVERVIEW_API_REVIEW.md](docs/ORDER_PAYMENT_OVERVIEW_API_REVIEW.md).
