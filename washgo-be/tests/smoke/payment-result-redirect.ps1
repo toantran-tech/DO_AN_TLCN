@@ -14,6 +14,10 @@ $http=New-Object System.Net.Http.HttpClient((New-Object System.Net.Http.HttpClie
 
 function Check($Condition,$Message){ if(!$Condition){throw $Message} }
 function Hex([byte[]]$Bytes){ -join ($Bytes | ForEach-Object { $_.ToString('x2') }) }
+function Invalidate-Signature([string]$Signature){
+    $firstDigit = if ($Signature[0] -eq '0') { '1' } else { '0' }
+    $firstDigit + $Signature.Substring(1)
+}
 function Enc([string]$Value){ [System.Net.WebUtility]::UrlEncode($Value) }
 function Location([string]$Path){
     $response=$http.GetAsync("$BaseUrl$Path").GetAwaiter().GetResult()
@@ -84,11 +88,12 @@ COMMIT;
     $o1=New-PayableOrder 20000
     $p1=Start-Payment $o1 2
     Check ((Location "/payment/vnpay-return?vnp_TxnRef=$(Enc $p1.Reference)&vnp_ResponseCode=00") -eq "$Frontend/orders") 'Unsigned return must go to the order list.'
-    $forged=(VnPay-Query (VnPay-Fields $p1.Reference $p1.Amount '00' '00')) -replace 'vnp_SecureHash=[0-9a-f]{4}','vnp_SecureHash=0000'
+    $signed=VnPay-Query (VnPay-Fields $p1.Reference $p1.Amount '00' '00')
+    $query, $signature = $signed -split '&vnp_SecureHash=', 2
+    $forged="$query&vnp_SecureHash=$(Invalidate-Signature $signature)"
     Check ((Location "/payment/vnpay-return?$forged") -eq "$Frontend/orders") 'Bad signature must not identify the order.'
 
     Write-Output '2. VNPay success shown only after the verified IPN'
-    $signed=VnPay-Query (VnPay-Fields $p1.Reference $p1.Amount '00' '00')
     $target="$Frontend/orders/${o1}?orderId=$o1&purpose=1&sessionId=$($p1.Session)"
     Check ((Location "/payment/vnpay-return?$signed") -eq $target) 'Signed return before IPN must be pending.'
     Check ((Sql "SELECT payment_status FROM washgo.orders WHERE id='$o1';").Trim() -eq '1') 'Browser return must not mark Paid.'
@@ -131,8 +136,8 @@ COMMIT;
     Check ($r.status -eq 'Cancelled' -and $r.reasonCode -eq 'CustomerCancelled' -and $r.capabilities.canRetry) 'Cancelled result wrong.'
     $old=Result $o2 1 $p2.Session
     Check ($old.status -eq 'Failed' -and $old.supersededByNewerSession) 'Older attempt must keep its own result.'
-    $badMomo=Momo-Fields $p3.Reference $p3.Amount 0; $badMomo.resultCode='0'
-    $badMomo.signature='00'+$badMomo.signature.Substring(2)
+    $badMomo=Momo-Fields $p3.Reference $p3.Amount 0
+    $badMomo.signature=Invalidate-Signature $badMomo.signature
     Check ((Location "/payment/momo-return?$(Momo-Query $badMomo)") -eq "$Frontend/orders") 'Forged MoMo return.'
 
     Write-Output '5. Cancellation fee (purpose 3) via MoMo: success without paying the laundry'

@@ -5,6 +5,7 @@ using WashGo.Application.Contracts.Features.PaymentContracts.Commands;
 using WashGo.Application.Contracts.Features.PaymentContracts.Results;
 using WashGo.Core.Domain.Shared.Bases;
 using WashGo.Domain.Entities.Payment;
+using WashGo.Domain.Entities.SystemConfig;
 using WashGo.Domain.Entities.WashOrder;
 using WashGo.Domain.Shared.Enums;
 
@@ -58,11 +59,24 @@ public partial class PaymentAppService
 
     private async Task<OrderPaymentSummaryDto> BuildObligationsAsync(WashOrder order, DateTime now)
     {
+        var summary = BuildObligations(order, now, await _settings.ForOrderAsync(order),
+            await NeedsItemConfirmationAsync(order));
+        if (order.Status == WashOrderStatus.Cancelled)
+        {
+            var fees = await _transactionRepo.GetListAsync(x => x.OrderId == order.Id && !x.IsDeleted &&
+                !x.RequiresReconciliation && x.Status == PaymentTransactionStatus.Succeeded &&
+                (x.Purpose == PaymentPurpose.CancellationFee || x.Purpose == PaymentPurpose.Combined));
+            summary.CancellationOffset = Math.Max(0m, order.CancelFeePaidAmount - fees.Sum(x => x.GetCancellationCash()));
+        }
+        return summary;
+    }
+
+    private static OrderPaymentSummaryDto BuildObligations(WashOrder order, DateTime now,
+        SystemSetting settings, bool needsItemConfirmation)
+    {
         var cancelled = order.Status == WashOrderStatus.Cancelled;
-        var laundryDue = await PaymentDueAsync(order, PaymentPurpose.Order);
-        var laundry = !cancelled && (order.PaymentStatus == PaymentStatus.Paid || laundryDue.Error == null)
-            ? Math.Max(0m, order.FinalAmount) : 0m;
-        var settings = await _settings.ForOrderAsync(order);
+        var laundry = !cancelled && (order.PaymentStatus == PaymentStatus.Paid ||
+            LaundryPaymentDue(order, needsItemConfirmation).Error == null) ? Math.Max(0m, order.FinalAmount) : 0m;
         var storage = cancelled
             ? Math.Max(order.OverdueFeeTotal, order.AccumulatedStorageFee)
             : OverdueFeeCalculator.GetTotalStorageDue(order, now, settings);
@@ -107,12 +121,29 @@ public partial class PaymentAppService
                 if (decimal.Round(originalBasis * inferred / 100m, 2, MidpointRounding.AwayFromZero) == cancellation)
                     summary.CancellationRatePercent = inferred;
             }
-            var fees = await _transactionRepo.GetListAsync(x => x.OrderId == order.Id && !x.IsDeleted &&
-                !x.RequiresReconciliation && x.Status == PaymentTransactionStatus.Succeeded &&
-                (x.Purpose == PaymentPurpose.CancellationFee || x.Purpose == PaymentPurpose.Combined));
-            summary.CancellationOffset = Math.Max(0m, order.CancelFeePaidAmount - fees.Sum(x => x.GetCancellationCash()));
         }
         return summary;
+    }
+
+    private static IQueryable<WashOrder> RequiringItemConfirmation(IQueryable<WashOrder> query) =>
+        query.Where(x => !x.ActualsConfirmedAt.HasValue &&
+            x.Items.Any(item => !item.IsWeightBased && item.UnitSnapshot != null));
+
+    private async Task<bool> NeedsItemConfirmationAsync(WashOrder order) =>
+        !order.ActualsConfirmedAt.HasValue && order.PaymentStatus == PaymentStatus.Unpaid &&
+        order.Status is (WashOrderStatus.AwaitingPayment or WashOrderStatus.MovedToStorage) &&
+        await AsyncExecuter.AnyAsync(RequiringItemConfirmation((await _orders.GetQueryableAsync()).Where(x => x.Id == order.Id)));
+
+    private static (decimal Amount, string? Error) LaundryPaymentDue(WashOrder order, bool needsItemConfirmation)
+    {
+        if (order.PaymentStatus != PaymentStatus.Unpaid ||
+            order.Status is not (WashOrderStatus.AwaitingPayment or WashOrderStatus.MovedToStorage))
+            return (0, "Đơn không còn ở trạng thái chờ thanh toán tiền giặt.");
+        if (needsItemConfirmation)
+            return (0, "Đơn chưa được kiểm đếm và chốt giá.");
+        if (order.IncludedWeightKg > 0 && !order.ActualWeightKg.HasValue)
+            return (0, "Đơn chưa được cân và chốt giá.");
+        return (order.FinalAmount, order.FinalAmount > 0 ? null : "Giá đơn không hợp lệ.");
     }
 
     private static void AddObligation(OrderPaymentSummaryDto summary, PaymentPurpose purpose, decimal due,

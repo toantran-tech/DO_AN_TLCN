@@ -10,6 +10,8 @@ using WashGo.Application.Contracts.Features.WashOrderContracts.Results;
 using WashGo.Application.Contracts.Features.WashOrderContracts.Services;
 using WashGo.Core.Domain.Shared.Bases;
 using WashGo.Core.Endpoint;
+using WashGo.Application.Contracts.Features.PaymentContracts.Results;
+using WashGo.Application.Contracts.Features.PaymentContracts.Services;
 
 namespace WashGo.HttpApi.Endpoints.WashOrder
 {
@@ -51,6 +53,15 @@ namespace WashGo.HttpApi.Endpoints.WashOrder
                 .WithName("Xem chi tiết đơn WashGo")
                 .WithSummary("Xem chi tiết đơn hàng được phép truy cập theo tài khoản đang đăng nhập.")
                 .Produces<BaseResponse<WashOrderDetailDto>>(StatusCodes.Status200OK).Produces<BaseResponse<WashOrderDetailDto>>(StatusCodes.Status400BadRequest).Produces<BaseResponse<WashOrderDetailDto>>(StatusCodes.Status404NotFound)
+                .WithOpenApi();
+
+            group.MapGet("/{id:guid}/payment-overview", async (Guid id,
+                IPaymentAppService svc) =>
+                (await svc.GetOrderPaymentOverviewAsync(id)).CustomResult())
+                .RequireAuthorization("MerchantOrAdmin")
+                .WithName("StaffOrderPaymentOverview")
+                .WithSummary("Bảng kê tiền, điểm và phí của đơn trong phạm vi Admin hoặc Merchant.")
+                .Produces<BaseResponse<OrderPaymentOverviewDto>>()
                 .WithOpenApi();
 
             group.MapGet("/{id:guid}/access-codes", async (Guid id, IWashOrderAppService svc) =>
