@@ -14,7 +14,7 @@ using System.Net;
 namespace WashGo.Application.Features.AuditApplication.Services
 {
     /// <summary>Read-only access to the audit trail; there is deliberately no update or delete.</summary>
-    public class AuditLogAppService : WashGoAppService, IAuditLogAppService
+    public partial class AuditLogAppService : WashGoAppService, IAuditLogAppService
     {
         private readonly IRepository<AuditLog, Guid> _repo;
 
@@ -56,7 +56,10 @@ namespace WashGo.Application.Features.AuditApplication.Services
         public async Task<BaseResponse<AuditLogDto>> GetByIdAsync(Guid id)
         {
             var row = await _repo.FindAsync(id);
-            return row == null ? NotFound<AuditLogDto>("Không tìm thấy bản ghi nhật ký.") : Success(ToDto(row));
+            if (row == null) return NotFound<AuditLogDto>("Không tìm thấy bản ghi nhật ký.");
+            var dto = ToDto(row);
+            await ResolveResourceCodesAsync([dto]);
+            return Success(dto);
         }
 
         public async Task<PaginatedResult<AuditLogDto>> GetMyActivitiesAsync(MyActivityQuery query)
@@ -74,7 +77,9 @@ namespace WashGo.Application.Features.AuditApplication.Services
             var total = await AsyncExecuter.LongCountAsync(q);
             var rows = await AsyncExecuter.ToListAsync(q.OrderByDescending(x => x.OccurredAt).ThenByDescending(x => x.Id)
                 .Skip((page - 1) * take).Take(take));
-            return Success(rows.Select(ToDto), total, page, take, total == 0 ? "Chưa có hoạt động nào." : null);
+            var dtos = rows.Select(ToDto).ToList();
+            await ResolveResourceCodesAsync(dtos);
+            return Success(dtos, total, page, take, total == 0 ? "Chưa có hoạt động nào." : null);
         }
 
         internal static AuditLogDto ToDto(AuditLog x) => new()

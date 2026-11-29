@@ -16,6 +16,11 @@ namespace WashGo.EntityFrameworkCore.BuilderConfiguration
         {
             base.Configure(builder);
             builder.ToTable(WashGoDbProperties.Orders, WashGoDbProperties.Schema);
+            builder.Property(x => x.PaymentCommissionBase).HasColumnType("numeric(18,2)");
+            builder.Property(x => x.ActualsMerchantCommissionRate).HasColumnType("numeric(18,2)");
+            builder.Property(x => x.PaymentCommissionStorageBase).HasColumnType("numeric(18,2)");
+            builder.Property(x => x.PaymentCommissionRate).HasColumnType("numeric(18,2)");
+            builder.Property(x => x.CancellationFeeCommissionRate).HasColumnType("numeric(18,2)");
             builder.Property(x => x.AccumulatedStorageFee).HasPrecision(18, 2);
             builder.Property(x => x.OperationalSettingsJson).HasColumnType("jsonb");
             builder.Property(x => x.OperationalPolicyBasis).HasMaxLength(40);

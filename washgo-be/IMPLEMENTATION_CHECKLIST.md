@@ -159,6 +159,7 @@ Bàn giao: [API payment recovery](docs/PAYMENT_SESSION_RECOVERY_API_REVIEW.md).
 - [x] Source ví/sổ điểm và giữ/tiêu/cộng/hoàn/thu hồi/nợ điểm; unique event và khóa ví trong transaction payment/refund.
 - [x] API balance/history/quote, pointsToRedeem trên tạo URL; cấu hình Admin có version/operationId, snapshot theo phiên.
 - [x] Báo cáo/đối soát Merchant gồm tài trợ điểm; báo cáo tiền cổng giữ tiền thật, hoàn dư không có điểm; biên lai có dòng điểm riêng.
+- [ ] Nghiệm thu snapshot hoa hồng và phân bổ phí hủy trên PostgreSQL. Xem [plan và hợp đồng BE](docs/ORDER_COMMISSION_AND_CANCELLATION_FEE_PLAN_20261129.md).
 - [x] Migration 20261115210000_AddLoyaltyPoints + Designer/snapshot, bảo toàn điểm legacy; viết test công thức/HTTP và nối Run-ApiSmoke.
 - [x] Kiểm tra biên dịch source; [tài liệu bàn giao/quy tắc](docs/LOYALTY_POINTS_API_REVIEW.md), [plan](docs/ADMIN_CATALOG_AND_LOYALTY_PLAN_20261115.md) cập nhật.
 - [ ] Chạy CI nghiệm thu, backup/áp migration, build Docker/deploy và kiểm tra sandbox. Chưa chạy tests hoặc thao tác DB đợt này.

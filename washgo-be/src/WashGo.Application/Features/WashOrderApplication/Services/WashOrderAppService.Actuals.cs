@@ -104,6 +104,8 @@ public partial class WashOrderAppService
 
         order.ActualsConfirmedAt = now;
         order.ActualsConfirmedBy = CurrentUser.Id;
+        order.ActualsMerchantId = order.MerchantId;
+        order.ActualsMerchantCommissionRate = order.CommissionRateApplied;
         order.ActualsNote = string.IsNullOrWhiteSpace(command.Note) ? null : command.Note.Trim();
         order.ActualWeightKg = command.ActualWeightKg;
         order.TotalAmount = quote.TotalAmount;

@@ -19,6 +19,7 @@ namespace WashGo.Domain.Entities.Payment
         public decimal? CommissionRateSnapshot { get; set; }
         public string? FinancialSnapshotBasis { get; set; }
         public decimal Amount { get; set; }
+        public decimal? MerchantCommissionReversed { get; set; }
         /// <summary>Cash Amount remains bank refund; these are returned points, never cash.</summary>
         public long PointsAmount { get; set; }
         public long RewardPointsReversed { get; set; }

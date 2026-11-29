@@ -33,6 +33,8 @@ namespace WashGo.Application.Contracts.Features.FinanceContracts.Results
         public decimal LaundryRevenue { get; set; }
         public decimal StorageFeeRevenue { get; set; }
         public decimal CancellationFeeRevenue { get; set; }
+        public decimal StorageFeeCommission { get; set; }
+        public decimal StorageFeePlatformRevenue { get; set; }
         public decimal RefundedAmount { get; set; }
         public int PaidOrderCount { get; set; }
         public List<MerchantRevenueDto> ByMerchant { get; set; } = [];
@@ -70,10 +72,12 @@ namespace WashGo.Application.Contracts.Features.FinanceContracts.Results
 
     public class MerchantCommissionDto
     {
+        public decimal CancellationFeeIncome { get; set; }
+        public decimal StorageFeeIncome { get; set; }
         public decimal PointsFunding { get; set; }
         public decimal PlatformCommissionAfterPoints => CommissionAmount - PointsFunding;
         public string FundingBasis => "Merchant gross includes WashGo-funded points; gateway cash is reported separately in revenue.";
-        public string CommissionBasis => "Per transaction at its own locked rate, rounded to whole VND half away from zero (CommissionMath); refunds reverse commission in their own period.";
+        public string CommissionBasis => "Merchant deductions use recorded service and storage commission and refunds. Legacy sources use their locked rate. Cancellation income is a separate share.";
         public string DisplayRateBasis => "commissionRate is the current Merchant rate; line snapshots determine money.";
         public Guid MerchantId { get; set; }
         public string MerchantName { get; set; } = string.Empty;
@@ -97,9 +101,14 @@ namespace WashGo.Application.Contracts.Features.FinanceContracts.Results
     /// <summary>Chi tiết một kỳ đối soát theo đơn: thu, hoàn, tỷ lệ chốt, hoa hồng, thực nhận.</summary>
     public class SettlementOrderLineDto
     {
+        public decimal CancellationFeeIncome { get; set; }
+        public decimal StorageFeeIncome { get; set; }
+        public decimal LaundryCollected { get; set; }
         public decimal PointsFunding { get; set; }
         public decimal NetCash => Net - PointsFunding;
         public List<Guid> PaymentTransactionIds { get; set; } = [];
+        public List<Guid> CancellationPaymentTransactionIds { get; set; } = [];
+        public List<Guid> StorageAllocationIds { get; set; } = [];
         public List<Guid> RefundRequestIds { get; set; } = [];
         public Guid OrderId { get; set; }
         public string OrderCode { get; set; } = string.Empty;

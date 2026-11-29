@@ -30,6 +30,7 @@ using WashGo.Domain.Entities.Identity;
 using WashGo.Domain.Entities.Partner;
 using WashGo.Application.Features.LoyaltyApplication.Services;
 using WashGo.Domain.Entities.Loyalty;
+using WashGo.Domain.Entities.Finance;
 
 namespace WashGo.Application.Features.PaymentApplication.Services
 {
@@ -268,6 +269,7 @@ namespace WashGo.Application.Features.PaymentApplication.Services
             {
                 transaction.Status = PaymentTransactionStatus.Succeeded;
                 transaction.FailureReason = null;
+                await ApplyFinancialSnapshotAsync(order!, transaction);
                 await _transactionRepo.UpdateAsync(transaction, autoSave: true);
             }
             return GatewayOutcome.Confirmed;
@@ -700,6 +702,9 @@ namespace WashGo.Application.Features.PaymentApplication.Services
             request.OriginalPaymentTransactionId = successful?.Id;
             request.MerchantIdSnapshot = successful?.FinancialSnapshotBasis != null ? successful.MerchantIdSnapshot : order.MerchantId;
             request.CommissionRateSnapshot = successful?.FinancialSnapshotBasis != null ? successful.CommissionRateSnapshot : order.CommissionRateApplied;
+            if (successful?.MerchantCommission != null && order.PaymentCommissionRate is { } lockedRate)
+                request.MerchantCommissionReversed = CommissionMath.Of(alreadyRefunded + request.Amount, lockedRate)
+                    - CommissionMath.Of(alreadyRefunded, lockedRate);
             request.FinancialSnapshotBasis = successful?.FinancialSnapshotBasis ?? "confirmation-baseline";
             request.RefundReference = command.RefundReference.Trim();
             request.RefundedAt = DateTime.UtcNow;

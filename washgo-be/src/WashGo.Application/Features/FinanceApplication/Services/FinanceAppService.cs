@@ -64,8 +64,8 @@ namespace WashGo.Application.Features.FinanceApplication.Services
             _notifications = notifications;
         }
 
-        private sealed record PaymentRow(Guid Id, Guid OrderId, Guid? MerchantId, PaymentPurpose Purpose, decimal Amount, DateTime CompletedAt, decimal? CommissionRateApplied) { public decimal PointsFunding { get; init; } }
-        private sealed record RefundRow(Guid Id, Guid OrderId, Guid? MerchantId, decimal Amount, DateTime RefundedAt, decimal? CommissionRateApplied) { public decimal PointsFunding { get; init; } }
+        private sealed record PaymentRow(Guid Id, Guid OrderId, Guid? MerchantId, PaymentPurpose Purpose, decimal Amount, DateTime CompletedAt, decimal? CommissionRateApplied) { public decimal PointsFunding { get; init; } public decimal? Commission { get; init; } public string? Source { get; init; } }
+        private sealed record RefundRow(Guid Id, Guid OrderId, Guid? MerchantId, decimal Amount, DateTime RefundedAt, decimal? CommissionRateApplied) { public decimal PointsFunding { get; init; } public decimal? Commission { get; init; } }
 
         private static (DateTime From, DateTime To, string? Error) Period(long? fromDate, long? toDate)
         {
@@ -80,16 +80,22 @@ namespace WashGo.Application.Features.FinanceApplication.Services
             return (from, to, null);
         }
 
-        private async Task<List<PaymentRow>> PaymentsAsync(DateTime periodFrom, DateTime periodTo, Guid? merchantId, bool unsettledOnly = false, bool cashOnly = false)
+        private async Task<List<PaymentRow>> PaymentsAsync(DateTime periodFrom, DateTime periodTo, Guid? merchantId, bool unsettledOnly = false, bool cashOnly = false, bool merchantLedger = false)
         {
-            var payments = (await _paymentRepo.GetQueryableAsync()).RevenueAllocations();
+            var receipts = await _paymentRepo.GetQueryableAsync();
+            var payments = merchantLedger
+                ? receipts.MerchantAllocations(await LazyServiceProvider
+                    .LazyGetRequiredService<IRepository<MerchantCancellationOffset, Guid>>().GetQueryableAsync(),
+                    await LazyServiceProvider.LazyGetRequiredService<IRepository<MerchantStorageAllocation, Guid>>().GetQueryableAsync())
+                : receipts.RevenueAllocations();
             var orders = await _orderRepo.GetQueryableAsync();
             var query = from p in payments
                         join o in orders on p.OrderId equals o.Id
                         where p.CompletedAt != null && (unsettledOnly ? p.SettlementId == null : p.CompletedAt >= periodFrom) && p.CompletedAt <= periodTo
                               && (merchantId == null || (p.FinancialSnapshotBasis != null ? p.MerchantIdSnapshot : o.MerchantId) == merchantId)
                         select new PaymentRow(p.TransactionId, o.Id, p.FinancialSnapshotBasis != null ? p.MerchantIdSnapshot : o.MerchantId, p.Purpose, p.Amount + (cashOnly ? 0 : p.Points), p.CompletedAt!.Value,
-                            p.FinancialSnapshotBasis != null ? p.CommissionRateSnapshot : o.CommissionRateApplied) { PointsFunding = p.Points };
+                            p.FinancialSnapshotBasis != null ? p.CommissionRateSnapshot : o.CommissionRateApplied)
+                            { PointsFunding = p.Points, Commission = p.Commission, Source = p.FinancialSnapshotBasis };
             var rows = await AsyncExecuter.ToListAsync(query.Take(FinancialReportLimitException.MaximumSourceRows + 1));
             if (rows.Count > FinancialReportLimitException.MaximumSourceRows) throw new FinancialReportLimitException();
             return rows;
@@ -105,7 +111,7 @@ namespace WashGo.Application.Features.FinanceApplication.Services
                               && (unsettledOnly ? r.SettlementId == null : r.RefundedAt >= periodFrom) && r.RefundedAt <= periodTo
                               && (merchantId == null || (r.FinancialSnapshotBasis != null ? r.MerchantIdSnapshot : o.MerchantId) == merchantId)
                         select new RefundRow(r.Id, o.Id, r.FinancialSnapshotBasis != null ? r.MerchantIdSnapshot : o.MerchantId, r.Amount + (cashOnly ? 0 : r.PointsAmount), r.RefundedAt!.Value,
-                            r.FinancialSnapshotBasis != null ? r.CommissionRateSnapshot : o.CommissionRateApplied) { PointsFunding = r.PointsAmount };
+                            r.FinancialSnapshotBasis != null ? r.CommissionRateSnapshot : o.CommissionRateApplied) { PointsFunding = r.PointsAmount, Commission = r.MerchantCommissionReversed };
             var rows = await AsyncExecuter.ToListAsync(query.Take(FinancialReportLimitException.MaximumSourceRows + 1));
             if (rows.Count > FinancialReportLimitException.MaximumSourceRows) throw new FinancialReportLimitException();
             return rows;
@@ -132,6 +138,12 @@ namespace WashGo.Application.Features.FinanceApplication.Services
             if (query.AsOf is > 0 && DateTimeOffset.FromUnixTimeSeconds(query.AsOf.Value).UtcDateTime < to)
                 to = DateTimeOffset.FromUnixTimeSeconds(query.AsOf.Value).UtcDateTime;
             var payments = await PaymentsAsync(from, to, query.MerchantId, cashOnly: true);
+            var storageIds = payments.Where(x => x.Purpose == PaymentPurpose.OverdueStorageFee).Select(x => x.Id).ToArray();
+            var storageAllocations = await LazyServiceProvider
+                .LazyGetRequiredService<IRepository<MerchantStorageAllocation, Guid>>().GetQueryableAsync();
+            var merchantStorageShare = await AsyncExecuter.SumAsync(
+                storageAllocations.Where(x => storageIds.Contains(x.PaymentTransactionId)),
+                x => (decimal?)(x.Amount - x.Commission)) ?? 0m;
             var refunds = await RefundsAsync(from, to, query.MerchantId, cashOnly: true);
             var merchants = await MerchantsAsync(payments.Select(x => x.MerchantId).Concat(refunds.Select(x => x.MerchantId)));
 
@@ -147,6 +159,8 @@ namespace WashGo.Application.Features.FinanceApplication.Services
                 PointsFunding = payments.Sum(x => x.PointsFunding) - refunds.Sum(x => x.PointsFunding),
                 LaundryRevenue = payments.Where(x => x.Purpose == PaymentPurpose.Order).Sum(x => x.Amount),
                 StorageFeeRevenue = payments.Where(x => x.Purpose == PaymentPurpose.OverdueStorageFee).Sum(x => x.Amount),
+                StorageFeeCommission = payments.Where(x => x.Purpose == PaymentPurpose.OverdueStorageFee).Sum(x => x.Commission ?? 0m),
+                StorageFeePlatformRevenue = payments.Where(x => x.Purpose == PaymentPurpose.OverdueStorageFee).Sum(x => x.Amount) - merchantStorageShare,
                 CancellationFeeRevenue = payments.Where(x => x.Purpose == PaymentPurpose.CancellationFee).Sum(x => x.Amount),
                 RefundedAmount = refunds.Sum(x => x.Amount),
                 PaidOrderCount = laundryOrderIds.Count,
@@ -215,6 +229,8 @@ namespace WashGo.Application.Features.FinanceApplication.Services
             csv.AppendLine($"Tien giat,{N(r.LaundryRevenue)}");
             csv.AppendLine($"Phi qua han/luu kho,{N(r.StorageFeeRevenue)}");
             csv.AppendLine($"Phi huy,{N(r.CancellationFeeRevenue)}");
+            csv.AppendLine($"Hoa hong phi luu kho,{N(r.StorageFeeCommission)}");
+            csv.AppendLine($"Phan WashGo huong tu phi luu kho,{N(r.StorageFeePlatformRevenue)}");
             csv.AppendLine($"Da hoan,{N(r.RefundedAmount)}");
             csv.AppendLine();
             csv.AppendLine("Merchant,So don da thanh toan,Doanh thu");
@@ -233,7 +249,7 @@ namespace WashGo.Application.Features.FinanceApplication.Services
 
         private async Task<List<MerchantCommissionDto>> BuildCommissionsAsync(DateTime from, DateTime to, Guid? merchantId, bool unsettledOnly = false)
         {
-            var payments = (await PaymentsAsync(from, to, merchantId, unsettledOnly)).Where(x => x.Purpose == PaymentPurpose.Order && x.MerchantId != null).ToList();
+            var payments = (await PaymentsAsync(from, to, merchantId, unsettledOnly, merchantLedger: true)).Where(x => x.MerchantId != null).ToList();
             var refunds = (await RefundsAsync(from, to, merchantId, unsettledOnly)).Where(x => x.MerchantId != null).ToList();
             var merchantIds = payments.Select(x => x.MerchantId).Concat(refunds.Select(x => x.MerchantId)).Distinct().ToList();
             if (merchantId.HasValue && !merchantIds.Contains(merchantId))
@@ -266,16 +282,18 @@ namespace WashGo.Application.Features.FinanceApplication.Services
                         uncoveredNet += oPays.Where(x => x.CommissionRateApplied == null).Sum(x => x.Amount)
                                         - oRefs.Where(x => x.CommissionRateApplied == null).Sum(x => x.Amount);
                     }
-                    totalCommission += oPays.Where(x => x.CommissionRateApplied != null).Sum(x => CommissionMath.Of(x.Amount, x.CommissionRateApplied!.Value))
-                                       - oRefs.Where(x => x.CommissionRateApplied != null).Sum(x => CommissionMath.Of(x.Amount, x.CommissionRateApplied!.Value));
+                    totalCommission += oPays.Where(x => x.CommissionRateApplied != null).Sum(x => x.Commission ?? CommissionMath.Of(x.Amount, x.CommissionRateApplied!.Value))
+                                       - oRefs.Where(x => x.CommissionRateApplied != null).Sum(x => x.Commission ?? CommissionMath.Of(x.Amount, x.CommissionRateApplied!.Value));
                 }
 
                 return new MerchantCommissionDto
                 {
                     MerchantId = merchant.Id,
                     PointsFunding = mPayments.Sum(x => x.PointsFunding) - mRefunds.Sum(x => x.PointsFunding),
+                    CancellationFeeIncome = mPayments.Where(x => x.Purpose == PaymentPurpose.CancellationFee).Sum(x => x.Amount),
+                    StorageFeeIncome = mPayments.Where(x => x.Purpose == PaymentPurpose.OverdueStorageFee).Sum(x => x.Amount - (x.Commission ?? 0m)),
                     MerchantName = merchant.BusinessName,
-                    PaidOrderCount = mPayments.Select(x => x.OrderId).Distinct().Count(),
+                    PaidOrderCount = mPayments.Where(x => x.Purpose == PaymentPurpose.Order && x.Amount > 0).Select(x => x.OrderId).Distinct().Count(),
                     GrossRevenue = gross,
                     RefundedAmount = refunded,
                     NetRevenue = net,
@@ -348,10 +366,12 @@ namespace WashGo.Application.Features.FinanceApplication.Services
             }, true);
             // Derive the payable totals from the exact source IDs frozen in the breakdown, never a second live query.
             summary.PointsFunding = breakdown.Lines.Sum(x => x.PointsFunding);
+            summary.CancellationFeeIncome = breakdown.Lines.Sum(x => x.CancellationFeeIncome);
+            summary.StorageFeeIncome = breakdown.Lines.Sum(x => x.StorageFeeIncome);
             summary.GrossRevenue = breakdown.Lines.Sum(x => x.Collected);
             summary.RefundedAmount = breakdown.Lines.Sum(x => x.Refunded);
             summary.NetRevenue = summary.GrossRevenue - summary.RefundedAmount;
-            summary.PaidOrderCount = breakdown.Lines.Count(x => x.PaymentTransactionIds.Count > 0);
+            summary.PaidOrderCount = breakdown.Lines.Count(x => x.LaundryCollected > 0m);
             summary.OrdersWithoutCommissionSnapshot = breakdown.Lines.Count(x => x.CommissionRate == null);
             summary.UncoveredNetAmount = breakdown.Lines.Where(x => x.CommissionRate == null).Sum(x => x.Net);
             summary.CommissionAmount = breakdown.Lines.Sum(x => x.Commission ?? 0);
@@ -425,8 +445,11 @@ namespace WashGo.Application.Features.FinanceApplication.Services
             settlement.BreakdownSnapshotJson = JsonSerializer.Serialize(preview.Breakdown);
             await _settlementRepo.InsertAsync(settlement, autoSave: true);
             var paymentIds = preview.Breakdown.Lines.SelectMany(x => x.PaymentTransactionIds).Distinct().ToList();
+            var cancellationIds = preview.Breakdown.Lines.SelectMany(x => x.CancellationPaymentTransactionIds).Distinct().ToList();
+            var storageIds = preview.Breakdown.Lines.SelectMany(x => x.StorageAllocationIds).Distinct().ToList();
             var refundIds = preview.Breakdown.Lines.SelectMany(x => x.RefundRequestIds).Distinct().ToList();
-            if (!await LazyServiceProvider.LazyGetRequiredService<ISettlementSourceWriter>().AttachAsync(settlement.Id, paymentIds, refundIds))
+            if (!await LazyServiceProvider.LazyGetRequiredService<ISettlementSourceWriter>()
+                .AttachAsync(settlement.Id, paymentIds, refundIds, cancellationIds, storageIds))
             {
                 await uow.RollbackAsync();
                 return AdministrativeWriteGuard.Error<SettlementDto>(HttpStatusCode.Conflict, "SettlementSourcesChanged", "Giao dịch nguồn đã thuộc kỳ đối soát khác; vui lòng xem lại báo giá đối soát.");
@@ -532,8 +555,7 @@ namespace WashGo.Application.Features.FinanceApplication.Services
 
         private async Task<SettlementBreakdownDto> BuildBreakdownAsync(MerchantSettlement settlement, bool unsettledOnly = false)
         {
-            var payments = (await PaymentsAsync(settlement.PeriodFrom, settlement.PeriodTo, settlement.MerchantId, unsettledOnly))
-                .Where(x => x.Purpose == PaymentPurpose.Order).ToList();
+            var payments = (await PaymentsAsync(settlement.PeriodFrom, settlement.PeriodTo, settlement.MerchantId, unsettledOnly, merchantLedger: true));
             var refunds = await RefundsAsync(settlement.PeriodFrom, settlement.PeriodTo, settlement.MerchantId, unsettledOnly);
             var orderIds = payments.Select(x => x.OrderId).Concat(refunds.Select(x => x.OrderId)).Distinct().ToList();
             var codes = (await _orderRepo.GetListAsync(o => orderIds.Contains(o.Id))).ToDictionary(o => o.Id, o => o.OrderCode);
@@ -546,13 +568,21 @@ namespace WashGo.Application.Features.FinanceApplication.Services
                 var rate = oPays.FirstOrDefault()?.CommissionRateApplied ?? oRefs.FirstOrDefault()?.CommissionRateApplied;
                 var complete = oPays.All(x => x.CommissionRateApplied != null) && oRefs.All(x => x.CommissionRateApplied != null);
                 decimal? commission = complete
-                    ? oPays.Sum(x => CommissionMath.Of(x.Amount, x.CommissionRateApplied!.Value)) - oRefs.Sum(x => CommissionMath.Of(x.Amount, x.CommissionRateApplied!.Value))
+                    ? oPays.Sum(x => x.Commission ?? CommissionMath.Of(x.Amount, x.CommissionRateApplied!.Value)) - oRefs.Sum(x => x.Commission ?? CommissionMath.Of(x.Amount, x.CommissionRateApplied!.Value))
                     : null;
                 return new SettlementOrderLineDto
                 {
                     OrderId = oid, OrderCode = codes.GetValueOrDefault(oid, string.Empty), Collected = collected, Refunded = refunded,
                     PointsFunding = oPays.Sum(x => x.PointsFunding) - oRefs.Sum(x => x.PointsFunding),
-                    PaymentTransactionIds = payments.Where(x => x.OrderId == oid).Select(x => x.Id).OrderBy(x => x).ToList(),
+                    CancellationFeeIncome = oPays.Where(x => x.Purpose == PaymentPurpose.CancellationFee).Sum(x => x.Amount),
+                    StorageFeeIncome = oPays.Where(x => x.Purpose == PaymentPurpose.OverdueStorageFee).Sum(x => x.Amount - (x.Commission ?? 0m)),
+                    LaundryCollected = oPays.Where(x => x.Purpose == PaymentPurpose.Order).Sum(x => x.Amount),
+                    PaymentTransactionIds = oPays.Where(x => x.Source is not ("merchant-storage" or "cancellation-share"))
+                        .Select(x => x.Id).OrderBy(x => x).ToList(),
+                    CancellationPaymentTransactionIds = oPays.Where(x => x.Source == "cancellation-share")
+                        .Select(x => x.Id).OrderBy(x => x).ToList(),
+                    StorageAllocationIds = oPays.Where(x => x.Purpose == PaymentPurpose.OverdueStorageFee)
+                        .Select(x => x.Id).OrderBy(x => x).ToList(),
                     RefundRequestIds = refunds.Where(x => x.OrderId == oid).Select(x => x.Id).OrderBy(x => x).ToList(),
                     CommissionRate = rate, Commission = commission, Payout = commission.HasValue ? collected - refunded - commission.Value : null
                 };

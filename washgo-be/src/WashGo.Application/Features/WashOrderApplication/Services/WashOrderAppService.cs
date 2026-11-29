@@ -240,7 +240,7 @@ namespace WashGo.Application.Features.WashOrderApplication.Services
             var list = data.ToList();
             await _enricher.FillAsync(list, scope.Role);
             await _media.FillAsync(list, scope.Role);
-            await LazyServiceProvider.LazyGetRequiredService<OrderFinanceEnricher>().FillAsync(list, scope.Role);
+            await LazyServiceProvider.LazyGetRequiredService<OrderFinanceEnricher>().FillAsync(list, scope.Role, scope.Id);
             if (scope.Role is "Admin" or "Merchant")
             {
                 var payment = LazyServiceProvider.LazyGetRequiredService<IPaymentAppService>();
@@ -327,7 +327,7 @@ namespace WashGo.Application.Features.WashOrderApplication.Services
                 await _enricher.FillTaskAsync(dto);
             dto.AllowedActions = OrderActionRules.Build(order, scope.Role);
             await _media.FillAsync([dto], scope.Role);
-            await LazyServiceProvider.LazyGetRequiredService<OrderFinanceEnricher>().FillAsync([dto], scope.Role);
+            await LazyServiceProvider.LazyGetRequiredService<OrderFinanceEnricher>().FillAsync([dto], scope.Role, scope.Id);
             return Success(RedactStaffData(dto, scope));
         }
 
@@ -814,11 +814,13 @@ namespace WashGo.Application.Features.WashOrderApplication.Services
             order.CancelledByType = OrderActorType.Admin;
             order.CancellationReason = reason;
             order.CancelFeeAmount = quote.FeeAmount;
+            order.CancellationFeeEligibility = "NotReceived";
             order.CancellationFeeBasis = quote.BasisAmount;
             order.CancellationFeePercent = quote.FeePercent;
             order.CancelFeePaidAmount = Math.Min(quote.FeeAmount, quote.PaidAmount);
             order.CancellationRefundAmount = quote.RefundAmount;
             var adminRefund = await CancellationAllocationAsync(order, quote.FeeAmount);
+            await RecordCancellationOffsetAsync(order, adminRefund);
             order.CancellationRefundAmount = adminRefund.Cash;
             if (order.CancellationRefundAmount > 0m || adminRefund.Points > 0)
             {
@@ -918,11 +920,21 @@ namespace WashGo.Application.Features.WashOrderApplication.Services
             order.CancelledByType = OrderActorType.Customer;
             order.CancellationReason = reason;
             order.CancelFeeAmount = fee;
+            order.CancellationFeeEligibility = previous == WashOrderStatus.Collected
+                ? order.ActualsMerchantId.HasValue ? "Eligible" :
+                    order.ActualsConfirmedAt.HasValue || order.ActualWeightKg.HasValue ? "RequiresReview" : "NotConfirmed"
+                : "NotReceived";
+            if (order.CancellationFeeEligibility == "Eligible")
+            {
+                order.CancellationFeeMerchantId = order.ActualsMerchantId;
+                order.CancellationFeeCommissionRate = order.PaymentCommissionRate ?? order.ActualsMerchantCommissionRate;
+            }
             order.CancellationFeeBasis = basis;
             order.CancellationFeePercent = percent;
             order.CancelFeePaidAmount = Math.Min(fee, paid);
             order.CancellationRefundAmount = Math.Max(0m, paid - fee);
             var cancellationRefund = await CancellationAllocationAsync(order, fee);
+            await RecordCancellationOffsetAsync(order, cancellationRefund);
             order.CancellationRefundAmount = cancellationRefund.Cash;
             order.AssignedTaskType = null;
             order.ShipperTaskPinCode = null;
@@ -1003,6 +1015,10 @@ namespace WashGo.Application.Features.WashOrderApplication.Services
                 return BadRequest<WashOrderDetailDto>("Giá cuối cùng không hợp lệ; chưa chốt cân nặng.");
             var now = DateTime.UtcNow;
             order.ActualWeightKg = command.WeightKg;
+            order.ActualsConfirmedAt = now;
+            order.ActualsConfirmedBy = scope.Id;
+            order.ActualsMerchantId = order.MerchantId;
+            order.ActualsMerchantCommissionRate = order.CommissionRateApplied;
             order.WeightSurchargeAmount = pricing.SurchargeAmount;
             order.FinalAmount = finalAmount;
             order.EtaUpdatedAt = now;

@@ -70,6 +70,8 @@ namespace WashGo.EntityFrameworkCore.EntityFrameworkCore
         public DbSet<SystemSetting> SystemSettings { get; set; } = null!;
         public DbSet<ReminderLog> ReminderLogs { get; set; } = null!;
         public DbSet<MerchantSettlement> MerchantSettlements { get; set; } = null!;
+        public DbSet<MerchantCancellationOffset> MerchantCancellationOffsets { get; set; } = null!;
+        public DbSet<MerchantStorageAllocation> MerchantStorageAllocations { get; set; } = null!;
         public DbSet<MerchantProfileRequest> MerchantProfileRequests { get; set; } = null!;
         public DbSet<TermsPolicy> TermsPolicies { get; set; } = null!;
         public DbSet<TermsAcceptance> TermsAcceptances { get; set; } = null!;
@@ -150,6 +152,26 @@ namespace WashGo.EntityFrameworkCore.EntityFrameworkCore
             builder.Entity<OrderStorageCycle>().Property(x => x.StorageReference).HasMaxLength(20);
             builder.Entity<OrderStorageCycle>().HasIndex(x => x.StorageReference).IsUnique().HasFilter("storage_reference IS NOT NULL");
             builder.Entity<Notification>().HasIndex(x => new { x.EventId, x.UserId }).IsUnique().HasFilter("event_id IS NOT NULL");
+            builder.Entity<MerchantCancellationOffset>(offset =>
+            {
+                offset.ToTable("merchant_cancellation_offsets", WashGoDbProperties.Schema);
+                offset.Property(x => x.Amount).HasColumnType("numeric(18,2)");
+                offset.Property(x => x.Commission).HasColumnType("numeric(18,2)");
+                offset.HasIndex(x => new { x.OrderId, x.IsFeeIncome }).IsUnique();
+                offset.HasIndex(x => new { x.MerchantId, x.RecordedAt });
+            });
+            builder.Entity<MerchantStorageAllocation>(allocation =>
+            {
+                allocation.ToTable("merchant_storage_allocations", WashGoDbProperties.Schema);
+                allocation.Property(x => x.Amount).HasPrecision(18, 2);
+                allocation.Property(x => x.Rate).HasPrecision(5, 2);
+                allocation.Property(x => x.Commission).HasPrecision(18, 2);
+                allocation.HasIndex(x => new { x.PaymentTransactionId, x.StorageCycleId }).IsUnique()
+                    .HasDatabaseName("ux_merchant_storage_allocations_payment_cycle");
+                allocation.HasIndex(x => x.MerchantId);
+                allocation.HasOne<PaymentTransaction>().WithMany().HasForeignKey(x => x.PaymentTransactionId)
+                    .OnDelete(DeleteBehavior.Cascade).HasConstraintName("fk_merchant_storage_allocations_payment");
+            });
             builder.UseWashGoSnakeCaseColumns();
         }
 

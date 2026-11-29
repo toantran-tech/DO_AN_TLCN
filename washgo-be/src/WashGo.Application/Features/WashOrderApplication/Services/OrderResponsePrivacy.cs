@@ -46,6 +46,7 @@ public static class OrderResponsePrivacy
             dto.CommissionLockedAt = null;
             dto.CommissionOnCollected = null;
             dto.MerchantPayoutOnCollected = null;
+            dto.MerchantFinance = null;
         }
         else
         {
