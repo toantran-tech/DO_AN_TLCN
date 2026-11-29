@@ -817,6 +817,73 @@ namespace WashGo.EntityFrameworkCore.Migrations
                     b.ToTable("order_ratings", "washgo");
                 });
 
+            modelBuilder.Entity("WashGo.Domain.Entities.Finance.MerchantCancellationOffset", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uuid")
+                        .HasColumnName("id");
+
+                    b.Property<decimal>("Amount")
+                        .HasColumnType("numeric(18,2)")
+                        .HasColumnName("amount");
+
+                    b.Property<decimal>("Commission")
+                        .HasColumnType("numeric(18,2)")
+                        .HasColumnName("commission");
+
+                    b.Property<bool>("IsFeeIncome")
+                        .HasColumnType("boolean")
+                        .HasColumnName("is_fee_income");
+
+                    b.Property<Guid>("MerchantId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("merchant_id");
+
+                    b.Property<Guid>("OrderId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("order_id");
+
+                    b.Property<long>("Points")
+                        .HasColumnType("bigint")
+                        .HasColumnName("points");
+
+                    b.Property<DateTime>("RecordedAt")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("recorded_at");
+
+                    b.Property<Guid?>("SettlementId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("settlement_id");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("MerchantId", "RecordedAt");
+
+                    b.HasIndex("OrderId", "IsFeeIncome")
+                        .IsUnique();
+
+                    b.ToTable("merchant_cancellation_offsets", "washgo");
+                });
+
+            modelBuilder.Entity("WashGo.Domain.Entities.Finance.MerchantStorageAllocation", b =>
+                {
+                    b.Property<Guid>("Id").ValueGeneratedOnAdd().HasColumnType("uuid").HasColumnName("id");
+                    b.Property<decimal>("Amount").HasPrecision(18, 2).HasColumnType("numeric(18,2)").HasColumnName("amount");
+                    b.Property<decimal>("Commission").HasPrecision(18, 2).HasColumnType("numeric(18,2)").HasColumnName("commission");
+                    b.Property<Guid>("MerchantId").HasColumnType("uuid").HasColumnName("merchant_id");
+                    b.Property<Guid>("PaymentTransactionId").HasColumnType("uuid").HasColumnName("payment_transaction_id");
+                    b.Property<decimal>("Rate").HasPrecision(5, 2).HasColumnType("numeric(5,2)").HasColumnName("rate");
+                    b.Property<Guid?>("SettlementId").HasColumnType("uuid").HasColumnName("settlement_id");
+                    b.Property<Guid>("StorageCycleId").HasColumnType("uuid").HasColumnName("storage_cycle_id");
+
+                    b.HasKey("Id");
+                    b.HasIndex("MerchantId");
+                    b.HasIndex("PaymentTransactionId", "StorageCycleId").IsUnique()
+                        .HasDatabaseName("ux_merchant_storage_allocations_payment_cycle");
+                    b.ToTable("merchant_storage_allocations", "washgo");
+                });
+
             modelBuilder.Entity("WashGo.Domain.Entities.Finance.MerchantSettlement", b =>
                 {
                     b.Property<Guid>("Id")
@@ -2680,6 +2747,38 @@ namespace WashGo.EntityFrameworkCore.Migrations
 
             modelBuilder.Entity("WashGo.Domain.Entities.Payment.PaymentTransaction", b =>
                 {
+                    b.Property<decimal?>("QuotedCommissionBase")
+                        .HasColumnType("numeric(18,2)")
+                        .HasColumnName("quoted_commission_base");
+
+                    b.Property<decimal?>("QuotedStorageCommissionBase")
+                        .HasColumnType("numeric(18,2)")
+                        .HasColumnName("quoted_storage_commission_base");
+
+                    b.Property<string>("QuotedStorageAllocationJson")
+                        .HasColumnType("text")
+                        .HasColumnName("quoted_storage_allocation_json");
+
+                    b.Property<Guid?>("CancellationSettlementId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("cancellation_settlement_id");
+
+                    b.Property<decimal?>("MerchantCommission")
+                        .HasColumnType("numeric(18,2)")
+                        .HasColumnName("merchant_commission");
+
+                    b.Property<decimal?>("PlatformFeeCommission")
+                        .HasColumnType("numeric(18,2)")
+                        .HasColumnName("platform_fee_commission");
+
+                    b.Property<decimal?>("MerchantCancellationShare")
+                        .HasColumnType("numeric(18,2)")
+                        .HasColumnName("merchant_cancellation_share");
+
+                    b.Property<Guid?>("CancellationMerchantId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("cancellation_merchant_id");
+
                     b.Property<Guid>("Id")
                         .HasColumnType("uuid")
                         .HasColumnName("id");
@@ -2984,6 +3083,10 @@ namespace WashGo.EntityFrameworkCore.Migrations
 
             modelBuilder.Entity("WashGo.Domain.Entities.Payment.RefundRequest", b =>
                 {
+                    b.Property<decimal?>("MerchantCommissionReversed")
+                        .HasColumnType("numeric(18,2)")
+                        .HasColumnName("merchant_commission_reversed");
+
                     b.Property<Guid>("Id")
                         .HasColumnType("uuid")
                         .HasColumnName("id");
@@ -3980,6 +4083,50 @@ namespace WashGo.EntityFrameworkCore.Migrations
 
             modelBuilder.Entity("WashGo.Domain.Entities.WashOrder.WashOrder", b =>
                 {
+                    b.Property<Guid?>("ActualsMerchantId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("actuals_merchant_id");
+
+                    b.Property<decimal?>("ActualsMerchantCommissionRate")
+                        .HasColumnType("numeric(18,2)")
+                        .HasColumnName("actuals_merchant_commission_rate");
+
+                    b.Property<int?>("PaymentCommissionVersion")
+                        .HasColumnType("integer")
+                        .HasColumnName("payment_commission_version");
+
+                    b.Property<decimal?>("PaymentCommissionBase")
+                        .HasColumnType("numeric(18,2)")
+                        .HasColumnName("payment_commission_base");
+
+                    b.Property<decimal?>("PaymentCommissionStorageBase")
+                        .HasColumnType("numeric(18,2)")
+                        .HasColumnName("payment_commission_storage_base");
+
+                    b.Property<decimal?>("PaymentCommissionRate")
+                        .HasColumnType("numeric(18,2)")
+                        .HasColumnName("payment_commission_rate");
+
+                    b.Property<Guid?>("PaymentCommissionMerchantId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("payment_commission_merchant_id");
+
+                    b.Property<DateTime?>("PaymentCommissionLockedAt")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("payment_commission_locked_at");
+
+                    b.Property<Guid?>("CancellationFeeMerchantId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("cancellation_fee_merchant_id");
+
+                    b.Property<decimal?>("CancellationFeeCommissionRate")
+                        .HasColumnType("numeric(18,2)")
+                        .HasColumnName("cancellation_fee_commission_rate");
+
+                    b.Property<string>("CancellationFeeEligibility")
+                        .HasColumnType("text")
+                        .HasColumnName("cancellation_fee_eligibility");
+
                     b.Property<Guid>("Id")
                         .HasColumnType("uuid")
                         .HasColumnName("id");
@@ -5301,6 +5448,16 @@ namespace WashGo.EntityFrameworkCore.Migrations
                         .HasForeignKey("WashGo.Domain.Entities.Partner.Shipper", "UserId")
                         .OnDelete(DeleteBehavior.Cascade)
                         .IsRequired();
+                });
+
+            modelBuilder.Entity("WashGo.Domain.Entities.Finance.MerchantStorageAllocation", b =>
+                {
+                    b.HasOne("WashGo.Domain.Entities.Payment.PaymentTransaction", null)
+                        .WithMany()
+                        .HasForeignKey("PaymentTransactionId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired()
+                        .HasConstraintName("fk_merchant_storage_allocations_payment");
                 });
 
             modelBuilder.Entity("WashGo.Domain.Entities.Payment.PaymentTransaction", b =>

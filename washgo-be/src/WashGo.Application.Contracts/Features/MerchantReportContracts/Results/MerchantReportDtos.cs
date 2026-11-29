@@ -70,6 +70,8 @@ namespace WashGo.Application.Contracts.Features.MerchantReportContracts.Results
         public decimal Commission { get; set; }
         public decimal MerchantPayout { get; set; }
         public decimal FeesCollected { get; set; }
+        public decimal CancellationFeeIncome { get; set; }
+        public decimal StorageFeeIncome { get; set; }
         public int PaidOrderCount { get; set; }
         /// <summary>false: có đơn chưa có tỷ lệ chốt, Commission/MerchantPayout là tạm tính.</summary>
         public bool CommissionComplete { get; set; }
@@ -105,6 +107,8 @@ namespace WashGo.Application.Contracts.Features.MerchantReportContracts.Results
         public KpiValueDto MerchantPayout { get; set; } = new();
         /// <summary>Phí hủy và phí lưu kho/quá hạn đã thu (không tính vào doanh thu tiệm).</summary>
         public KpiValueDto FeesCollected { get; set; } = new();
+        public KpiValueDto CancellationFeeIncome { get; set; } = new();
+        public KpiValueDto StorageFeeIncome { get; set; } = new();
         /// <summary>Đơn được tạo trong kỳ (theo ngày tạo đơn).</summary>
         public KpiValueDto OrdersCreated { get; set; } = new();
         /// <summary>Đơn hoàn thành trong kỳ (theo thời điểm chuyển sang Completed).</summary>

@@ -35,6 +35,14 @@ namespace WashGo.Domain.Entities.Payment
         public decimal LaundryAmount { get; set; }
         public decimal StorageAmount { get; set; }
         public decimal CancellationAmount { get; set; }
+        public decimal? QuotedCommissionBase { get; set; }
+        public decimal? QuotedStorageCommissionBase { get; set; }
+        public string? QuotedStorageAllocationJson { get; set; }
+        public decimal? MerchantCommission { get; set; }
+        public decimal? PlatformFeeCommission { get; set; }
+        public decimal? MerchantCancellationShare { get; set; }
+        public Guid? CancellationMerchantId { get; set; }
+        public Guid? CancellationSettlementId { get; set; }
 
         public decimal GetLaundryCash() => Purpose switch
         {

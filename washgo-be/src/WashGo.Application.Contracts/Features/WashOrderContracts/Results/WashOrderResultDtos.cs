@@ -84,11 +84,14 @@ namespace WashGo.Application.Contracts.Features.WashOrderContracts.Results
         /// <summary>Locked (đã chốt tỷ lệ, kể cả 0%) hoặc Missing (đơn cũ chưa có snapshot: hoa hồng không xác định).</summary>
         public string CommissionStatus => CommissionRateApplied.HasValue ? "Locked" : "Missing";
         /// <summary>Số tiền tính hoa hồng = FinalAmount (tiền giặt sau giảm giá).</summary>
-        public decimal CommissionBaseAmount => FinalAmount;
+        public decimal CommissionBaseAmount => MerchantFinance?.CommissionSnapshot?.Base ?? FinalAmount;
         /// <summary>Hoa hồng tạm tính trên FinalAmount theo tỷ lệ chốt; null khi chưa có tỷ lệ chốt (không phải số đã thu/đối soát).</summary>
-        public decimal? CommissionAmount => CommissionRateApplied.HasValue ? decimal.Round(FinalAmount * CommissionRateApplied.Value / 100m, 0, MidpointRounding.AwayFromZero) : null;
+        public decimal? CommissionAmount => MerchantFinance?.CommissionSnapshot is { Status: "Locked" } snapshot
+            ? snapshot.Commission : CommissionRateApplied.HasValue
+                ? decimal.Round(FinalAmount * CommissionRateApplied.Value / 100m, 0, MidpointRounding.AwayFromZero) : null;
         /// <summary>Thực nhận tạm tính trên FinalAmount = FinalAmount − hoa hồng tạm tính; null khi chưa có tỷ lệ chốt.</summary>
-        public decimal? MerchantNetAmount => CommissionAmount.HasValue ? Math.Max(0m, CommissionBaseAmount - CommissionAmount.Value) : null;
+        public decimal? MerchantNetAmount => MerchantFinance?.CommissionSnapshot is { Status: "Locked" }
+            ? MerchantPayoutOnCollected : CommissionAmount.HasValue ? Math.Max(0m, CommissionBaseAmount - CommissionAmount.Value) : null;
         /// <summary>Tiền giặt khách đã thanh toán thành công (Admin/Merchant).</summary>
         public OrderPaymentOverviewTotals? PaymentOverview { get; set; }
         public OrderPaymentOverviewFinance? MerchantFinance { get; set; }

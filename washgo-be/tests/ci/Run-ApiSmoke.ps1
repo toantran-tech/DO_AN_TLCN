@@ -17,6 +17,8 @@ $succeeded = $false
 'RUNNING' | Set-Content (Join-Path $results 'api-result.txt')
 
 try {
+    & dotnet run --project (Join-Path $PSScriptRoot '../smoke/Privacy/Privacy.csproj') --configuration Release
+    if ($LASTEXITCODE -ne 0) { throw 'Privacy and public audit code regression failed.' }
     & dotnet run --project (Join-Path $PSScriptRoot '../smoke/Payments/Payments.csproj') --configuration Release
     if ($LASTEXITCODE -ne 0) { throw 'Payment gateway outcome regression failed.' }
     & dotnet run --project (Join-Path $PSScriptRoot '../smoke/PaymentRecovery/PaymentRecovery.csproj') --configuration Release
@@ -88,6 +90,8 @@ try {
     if (!$?) { throw 'Loyalty wallet/payment/refund regression failed.' }
     & (Join-Path $PSScriptRoot '../smoke/payment-session-recovery.ps1') -BaseUrl $baseUrl -PostgresContainer $postgres -Database washgo_ci
     if (!$?) { throw 'Payment recovery HTTP regression failed.' }
+    & (Join-Path $PSScriptRoot '../smoke/order-commission-storage.ps1') -BaseUrl $baseUrl -PostgresContainer $postgres -Database washgo_ci
+    if (!$?) { throw 'Storage commission and settlement regression failed.' }
     $fixtures = & docker exec $postgres psql -U postgres -d washgo_ci -At -c "SELECT count(*) FROM washgo.services WHERE code LIKE 'CATALOG_%';"
     if ($LASTEXITCODE -ne 0 -or "$fixtures".Trim() -ne '0') { throw 'API smoke left fixture services behind.' }
     Write-Output 'PASS: isolated PostgreSQL migrations/seed, real Backend HTTP, catalog visibility, multi-select filters, sorting, validation, pagination and fixture cleanup.'

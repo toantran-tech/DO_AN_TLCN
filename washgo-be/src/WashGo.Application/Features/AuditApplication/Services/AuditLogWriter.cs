@@ -59,7 +59,7 @@ namespace WashGo.Application.Features.AuditApplication.Services
                 Action = e.Action,
                 ResourceType = e.ResourceType,
                 ResourceId = e.ResourceId,
-                ResourceCode = Cut(Scrub(e.ResourceCode), 200),
+                ResourceCode = Cut(PublicResourceCode(e.ResourceType, e.ResourceCode), 200),
                 Result = e.Result,
                 Reason = Cut(Scrub(e.Reason), 1000),
                 ErrorCode = Cut(e.ErrorCode, 60),
@@ -96,6 +96,12 @@ namespace WashGo.Application.Features.AuditApplication.Services
             RegexOptions.IgnoreCase | RegexOptions.Compiled);
         private static readonly Regex LongDigits = new(@"(?<!\d)\d{9,12}(?!\d)", RegexOptions.Compiled);
 
+        /// <summary>Preserves a complete public order code only in an approved resource-code field.</summary>
+        public static string? PublicResourceCode(string type, string? code) =>
+            (type is "Order" or "WashOrder" or "OrderRating" or "Incident" or "RefundRequest") &&
+            code != null && Regex.IsMatch(code, @"\AWG[0-9]{6,30}\z")
+                ? code : Scrub(code);
+
         /// <summary>
         /// Free text never carries secrets: JWT-like tokens, signed download URL queries and 9-12 digit numbers (identity card, account
         /// numbers) are masked. Applied to reason, resource code, changed fields and every string value of details.
@@ -124,7 +130,8 @@ namespace WashGo.Application.Features.AuditApplication.Services
             ["ServiceProposal"] = ["merchantId", "serviceId", "requestType"],
             ["Order"] = ["status", "revision", "operationId", "merchantId", "merchantName", "commissionRateApplied", "resultRevision"],
             ["Refund"] = ["orderId", "amount", "refundReference"],
-            ["Finance"] = ["merchantId", "periodFrom", "periodTo", "orderCount", "netRevenue", "commissionAmount", "payoutAmount", "before", "after"],
+            ["Finance"] = ["merchantId", "periodFrom", "periodTo", "orderCount", "netRevenue", "commissionAmount", "payoutAmount", "before", "after",
+                "orderId", "paymentId", "receiptId", "amount", "points", "lockedBase", "receiptBase", "storageAmount", "commission"],
             ["SystemSetting"] = ["before", "after"],
             ["Rating"] = ["before", "after", "operationId"],
             ["Incident"] = ["messageId", "percent", "settingsVersion", "compensationAmount", "reference"],

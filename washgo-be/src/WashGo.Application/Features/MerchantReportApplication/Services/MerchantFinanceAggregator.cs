@@ -6,6 +6,7 @@ using Volo.Abp.DependencyInjection;
 using Volo.Abp.Domain.Repositories;
 using Volo.Abp.Linq;
 using WashGo.Domain.Entities.Payment;
+using WashGo.Domain.Entities.Finance;
 using WashGo.Domain.Entities.WashOrder.Interfaces;
 using WashGo.Domain.Shared.Enums;
 
@@ -25,20 +26,28 @@ namespace WashGo.Application.Features.MerchantReportApplication.Services
         private readonly IRepository<PaymentTransaction, Guid> _paymentRepo;
         private readonly IRepository<RefundRequest, Guid> _refundRepo;
         private readonly IAsyncQueryableExecuter _executer;
+        private readonly IRepository<MerchantCancellationOffset, Guid> _offsetRepo;
+        private readonly IRepository<MerchantStorageAllocation, Guid> _storageRepo;
 
         public MerchantFinanceAggregator(IWashOrderRepository orderRepo, IRepository<PaymentTransaction, Guid> paymentRepo,
-            IRepository<RefundRequest, Guid> refundRepo, IAsyncQueryableExecuter executer)
+            IRepository<RefundRequest, Guid> refundRepo, IAsyncQueryableExecuter executer,
+            IRepository<MerchantCancellationOffset, Guid> offsetRepo, IRepository<MerchantStorageAllocation, Guid> storageRepo)
         {
             _orderRepo = orderRepo;
             _paymentRepo = paymentRepo;
             _refundRepo = refundRepo;
             _executer = executer;
+            _offsetRepo = offsetRepo;
+            _storageRepo = storageRepo;
         }
 
         public sealed record Totals(decimal Gross, decimal Refunds, decimal Commission, decimal Fees, int PaidOrders,
             int UncoveredOrders, decimal UncoveredAmount)
         {
             public decimal PointsFunding { get; init; }
+            public decimal CancellationFeeIncome { get; init; }
+            public decimal StorageFeeGross { get; init; }
+            public decimal StorageFeeIncome { get; init; }
             public decimal Net => Gross - Refunds;
             public decimal Payout => Net - Commission;
             /// <summary>Hoa hồng đã tính đủ: mọi khoản thu/hoàn tiền giặt trong phạm vi đều có tỷ lệ chốt.</summary>
@@ -55,17 +64,22 @@ namespace WashGo.Application.Features.MerchantReportApplication.Services
             public decimal Amount { get; init; }
             public DateTime At { get; init; }
             public decimal? Rate { get; init; }
+            public decimal? Commission { get; init; }
             public decimal PointsFunding { get; init; }
         }
 
-        private async Task<IQueryable<PayRow>> PaymentsAsync(Guid merchantId, DateTime? from, DateTime? to)
+        private async Task<IQueryable<PayRow>> PaymentsAsync(Guid merchantId, DateTime? from, DateTime? to, bool merchantLedger = false)
         {
             var orders = await _orderRepo.GetQueryableAsync();
-            var q = from p in (await _paymentRepo.GetQueryableAsync()).RevenueAllocations()
+            var receipts = await _paymentRepo.GetQueryableAsync();
+            var payments = merchantLedger
+                ? receipts.MerchantAllocations(await _offsetRepo.GetQueryableAsync(), await _storageRepo.GetQueryableAsync())
+                : receipts.RevenueAllocations();
+            var q = from p in payments
                     join o in orders on p.OrderId equals o.Id
                     where p.CompletedAt != null && (p.FinancialSnapshotBasis != null ? p.MerchantIdSnapshot : o.MerchantId) == merchantId
                     select new PayRow { OrderId = o.Id, Purpose = p.Purpose, Amount = p.Amount + p.Points, PointsFunding = p.Points, At = p.CompletedAt!.Value,
-                        Rate = p.FinancialSnapshotBasis != null ? p.CommissionRateSnapshot : o.CommissionRateApplied };
+                        Commission = p.Commission, Rate = p.FinancialSnapshotBasis != null ? p.CommissionRateSnapshot : o.CommissionRateApplied };
             if (from.HasValue) q = q.Where(x => x.At >= from.Value);
             if (to.HasValue) q = q.Where(x => x.At < to.Value);
             return q;
@@ -79,7 +93,7 @@ namespace WashGo.Application.Features.MerchantReportApplication.Services
                     where !r.IsExcessPayment && r.Status == RefundRequestStatus.Refunded && r.RefundedAt != null &&
                         (r.FinancialSnapshotBasis != null ? r.MerchantIdSnapshot : o.MerchantId) == merchantId
                     select new PayRow { OrderId = o.Id, Purpose = PaymentPurpose.Order, Amount = r.Amount + r.PointsAmount, PointsFunding = r.PointsAmount, At = r.RefundedAt!.Value,
-                        Rate = r.FinancialSnapshotBasis != null ? r.CommissionRateSnapshot : o.CommissionRateApplied };
+                        Commission = r.MerchantCommissionReversed, Rate = r.FinancialSnapshotBasis != null ? r.CommissionRateSnapshot : o.CommissionRateApplied };
             if (from.HasValue) q = q.Where(x => x.At >= from.Value);
             if (to.HasValue) q = q.Where(x => x.At < to.Value);
             return q;
@@ -89,14 +103,20 @@ namespace WashGo.Application.Features.MerchantReportApplication.Services
         public async Task<Totals> TotalsAsync(Guid merchantId, DateTime? from, DateTime? to)
         {
             var pays = await PaymentsAsync(merchantId, from, to);
-            var laundry = pays.Where(x => x.Purpose == PaymentPurpose.Order);
+            var laundry = await PaymentsAsync(merchantId, from, to, merchantLedger: true);
             var refunds = await RefundsAsync(merchantId, from, to);
             var gross = await _executer.SumAsync(laundry, x => (decimal?)x.Amount) ?? 0m;
             var fees = await _executer.SumAsync(pays.Where(x => x.Purpose != PaymentPurpose.Order), x => (decimal?)x.Amount) ?? 0m;
             var refunded = await _executer.SumAsync(refunds, x => (decimal?)x.Amount) ?? 0m;
-            var commission = (await _executer.SumAsync(laundry.Where(x => x.Rate != null), x => (decimal?)Math.Round(x.Amount * x.Rate!.Value / 100m)) ?? 0m)
-                             - (await _executer.SumAsync(refunds.Where(x => x.Rate != null), x => (decimal?)Math.Round(x.Amount * x.Rate!.Value / 100m)) ?? 0m);
-            var paidOrders = await _executer.CountAsync(laundry.Select(x => x.OrderId).Distinct());
+            var commission = (await _executer.SumAsync(laundry.Where(x => x.Rate != null), x => (decimal?)(x.Commission ?? Math.Round(x.Amount * x.Rate!.Value / 100m))) ?? 0m)
+                             - (await _executer.SumAsync(refunds.Where(x => x.Rate != null), x => (decimal?)(x.Commission ?? Math.Round(x.Amount * x.Rate!.Value / 100m))) ?? 0m);
+            var paidOrders = await _executer.CountAsync(laundry.Where(x => x.Purpose == PaymentPurpose.Order && x.Amount > 0)
+                .Select(x => x.OrderId).Distinct());
+            var cancellation = await _executer.SumAsync(laundry.Where(x => x.Purpose == PaymentPurpose.CancellationFee),
+                x => (decimal?)x.Amount) ?? 0m;
+            var storage = laundry.Where(x => x.Purpose == PaymentPurpose.OverdueStorageFee);
+            var storageGross = await _executer.SumAsync(storage, x => (decimal?)x.Amount) ?? 0m;
+            var storageIncome = await _executer.SumAsync(storage, x => (decimal?)(x.Amount - (x.Commission ?? 0m))) ?? 0m;
             // UNION is distinct in SQL: an order missing a rate on both a receipt and a refund counts once.
             var uncoveredIds = await _executer.CountAsync(laundry.Where(x => x.Rate == null).Select(x => x.OrderId)
                 .Union(refunds.Where(x => x.Rate == null).Select(x => x.OrderId)));
@@ -104,20 +124,22 @@ namespace WashGo.Application.Features.MerchantReportApplication.Services
                                   - (await _executer.SumAsync(refunds.Where(x => x.Rate == null), x => (decimal?)x.Amount) ?? 0m);
             var funding = (await _executer.SumAsync(laundry.Select(x => (decimal?)x.PointsFunding)) ?? 0m)
                 - (await _executer.SumAsync(refunds.Select(x => (decimal?)x.PointsFunding)) ?? 0m);
-            return new Totals(gross, refunded, commission, fees, paidOrders, uncoveredIds, uncoveredAmount) { PointsFunding = funding };
+            return new Totals(gross, refunded, commission, fees, paidOrders, uncoveredIds, uncoveredAmount)
+                { PointsFunding = funding, CancellationFeeIncome = cancellation, StorageFeeGross = storageGross,
+                    StorageFeeIncome = storageIncome };
         }
 
         /// <summary>Per local (UTC+7) day or hour, grouped in SQL; empty periods are absent.</summary>
         public async Task<List<Bucket>> SeriesAsync(Guid merchantId, DateTime? from, DateTime? to, bool hourly)
         {
-            var laundry = (await PaymentsAsync(merchantId, from, to)).Where(x => x.Purpose == PaymentPurpose.Order);
+            var laundry = await PaymentsAsync(merchantId, from, to, merchantLedger: true);
             var refunds = await RefundsAsync(merchantId, from, to);
             var pay = await _executer.ToListAsync(laundry
-                .Select(x => new { Local = x.At.AddHours(7), x.Amount, x.OrderId, Commission = x.Rate == null ? 0m : Math.Round(x.Amount * x.Rate.Value / 100m) })
+                .Select(x => new { Local = x.At.AddHours(7), x.Amount, x.OrderId, Commission = x.Rate == null ? 0m : (x.Commission ?? Math.Round(x.Amount * x.Rate.Value / 100m)) })
                 .GroupBy(x => new { x.Local.Date, Hour = hourly ? x.Local.Hour : 0 })
                 .Select(g => new { g.Key.Date, g.Key.Hour, Gross = g.Sum(x => x.Amount), Commission = g.Sum(x => x.Commission), Orders = g.Select(x => x.OrderId).Distinct().Count() }));
             var refund = await _executer.ToListAsync(refunds
-                .Select(x => new { Local = x.At.AddHours(7), x.Amount, Commission = x.Rate == null ? 0m : Math.Round(x.Amount * x.Rate.Value / 100m) })
+                .Select(x => new { Local = x.At.AddHours(7), x.Amount, Commission = x.Rate == null ? 0m : (x.Commission ?? Math.Round(x.Amount * x.Rate.Value / 100m)) })
                 .GroupBy(x => new { x.Local.Date, Hour = hourly ? x.Local.Hour : 0 })
                 .Select(g => new { g.Key.Date, g.Key.Hour, Amount = g.Sum(x => x.Amount), Commission = g.Sum(x => x.Commission) }));
             var keys = pay.Select(x => x.Date.AddHours(x.Hour)).Concat(refund.Select(x => x.Date.AddHours(x.Hour))).Distinct().OrderBy(x => x);

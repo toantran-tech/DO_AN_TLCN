@@ -152,10 +152,12 @@ COMMIT;
     Check ((Sql "SELECT payment_status FROM washgo.orders WHERE id='$o3';").Trim() -eq '1') 'A fee payment must not mark the laundry Paid.'
     Check ((Result $o3 1 $null).status -eq 'NotStarted') 'Purpose 1 has no attempt for this order.'
 
-    Write-Output '6. Combined checkout locks the allocation and blocks overlapping sessions'
+    Write-Output '6. Combined checkout locks the allocation and blocks overlapping sessions for an order without warehouse intake'
     $beforeCombined=(Call-Api Post '/finance/revenue-report' @{} $admin).data
     $o4=New-PayableOrder 130000
-    Sql "UPDATE washgo.orders SET status=13,storage_workflow_version=1,accumulated_storage_fee=100000,storage_fee_total=0,moved_to_storage_at=NULL WHERE id='$o4';" | Out-Null
+    # This fixture has an accumulated fee but no recorded Merchant warehouse intake.
+    # The Merchant's share of an evidenced warehouse fee is covered in order-commission-storage.ps1.
+    Sql "UPDATE washgo.orders SET status=13,commission_rate_applied=20,storage_workflow_version=1,accumulated_storage_fee=100000,storage_fee_total=0,moved_to_storage_at=NULL WHERE id='$o4';" | Out-Null
     $summaryPath="/payment/orders/$o4/summary"
     $checkoutPath="/payment/orders/$o4/checkout"
     Assert-Status 404 Get $summaryPath $null $seedCustomer
@@ -176,20 +178,30 @@ COMMIT;
     $r=Result $o4 4 $g.sessionId
     Check ($r.status -eq 'Succeeded' -and $r.allocations.Count -eq 2 -and $r.summary.outstanding -eq 10000 -and -not $r.obligationSettled) 'Combined recording or current balance is incorrect.'
     Check ((Sql "SELECT status||':'||payment_status||':'||storage_fee_total::integer FROM washgo.orders WHERE id='$o4';").Trim() -eq '13:2:110000') 'Storage custody or allocation changed on duplicate callback.'
+    $combinedFinance=(Call-Api Get "/wash-order/$o4/payment-overview" $null $admin).data.merchantFinance
+    $snapshot=$combinedFinance.commissionSnapshot
+    $expectedFinance='Expected base 130000, commission 26000, fee commission 0, payout 104000 and no Merchant storage share.'
+    Check ($snapshot.base -eq 130000 -and $snapshot.commission -eq 26000 -and
+        $snapshot.feeCommissionCollected -eq 0 -and $combinedFinance.payout -eq 104000 -and $null -eq $combinedFinance.storageShare) "$expectedFinance Got $($combinedFinance | ConvertTo-Json -Depth 4 -Compress)"
     Check ((Location "/payment/momo-return?$(Momo-Query $combinedIpn)") -eq "$Frontend/payment/success?orderId=$o4&purpose=4&sessionId=$($g.sessionId)") 'Combined success must identify purpose 4.'
 
     $report=(Call-Api Post '/finance/revenue-report' @{} $admin).data
     Check (($report.laundryRevenue - $beforeCombined.laundryRevenue -eq 130000) -and
         ($report.storageFeeRevenue - $beforeCombined.storageFeeRevenue -eq 110000)) 'Finance report misclassified a combined allocation.'
+    Check (($report.storageFeePlatformRevenue - $beforeCombined.storageFeePlatformRevenue -eq 110000) -and
+        ($report.storageFeeCommission -eq $beforeCombined.storageFeeCommission)) 'Combined fee without warehouse intake was not recorded as platform fee revenue.'
 
     Write-Output '7. Cancelled order includes only cancellation and outstanding storage'
     $o5=New-PayableOrder 200000
-    Sql "UPDATE washgo.orders SET status=99,cancel_fee_amount=40000,cancel_fee_paid_amount=0,cancellation_fee_basis=200000,cancellation_fee_percent=20,overdue_fee_total=15000,storage_fee_total=5000 WHERE id='$o5';" | Out-Null
+    Sql "UPDATE washgo.orders SET status=99,cancelled_at=now(),cancel_fee_amount=40000,cancel_fee_paid_amount=0,cancellation_fee_basis=200000,cancellation_fee_percent=20,cancellation_fee_eligibility='Eligible',cancellation_fee_merchant_id='$merchantId',cancellation_fee_commission_rate=20,overdue_fee_total=15000,storage_fee_total=5000 WHERE id='$o5';" | Out-Null
     $q=(Call-Api Get "/payment/orders/$o5/summary" $null $customer).data
     Check ($q.outstanding -eq 50000 -and $q.cancellationRatePercent -eq 20 -and $q.obligations.Count -eq 2 -and -not ($q.obligations.purpose -contains 1)) 'Cancelled order included laundry or priced fees incorrectly.'
     $g=(Call-Api Post "/payment/orders/$o5/checkout" @{paymentMethod=2;expectedQuoteToken=$q.quote.quoteToken} $customer).data
     $cancelPayment=VnPay-Query (VnPay-Fields $g.transactionReference $g.amount '00' '00')
     Check ((Call-Api Get "/payment/vnpay-ipn?$cancelPayment" $null $null).rspCode -eq '00') 'Combined cancellation IPN not accepted.'
+    Call-Api Get "/payment/vnpay-ipn?$cancelPayment" $null $null | Out-Null
+    $share=(Call-Api Get "/wash-order/$o5/payment-overview" $null $admin).data.merchantFinance.cancellationShare
+    Check ($share.merchantCollected -eq 32000 -and $share.platformCollected -eq 8000 -and $share.outstanding -eq 0) 'Cancellation fee was allocated incorrectly or more than once.'
     $r=Result $o5 4 $g.sessionId
     Check ($r.status -eq 'Succeeded' -and $r.obligationSettled -and $r.summary.outstanding -eq 0 -and $r.allocations.Count -eq 2) 'Cancelled order balance is incorrect.'
     Check ((Sql "SELECT status||':'||payment_status FROM washgo.orders WHERE id='$o5';").Trim() -eq '99:1') 'Paying fees marked laundry paid.'

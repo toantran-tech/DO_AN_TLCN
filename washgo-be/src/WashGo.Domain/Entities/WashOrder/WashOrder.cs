@@ -61,6 +61,17 @@ namespace WashGo.Domain.Entities.WashOrder
         public string? PromotionCode { get; set; }
         public DateTime? ActualsConfirmedAt { get; set; }
         public Guid? ActualsConfirmedBy { get; set; }
+        public Guid? ActualsMerchantId { get; set; }
+        public decimal? ActualsMerchantCommissionRate { get; set; }
+        public decimal? PaymentCommissionBase { get; set; }
+        public int? PaymentCommissionVersion { get; set; }
+        public decimal? PaymentCommissionStorageBase { get; set; }
+        public decimal? PaymentCommissionRate { get; set; }
+        public Guid? PaymentCommissionMerchantId { get; set; }
+        public DateTime? PaymentCommissionLockedAt { get; set; }
+        public Guid? CancellationFeeMerchantId { get; set; }
+        public decimal? CancellationFeeCommissionRate { get; set; }
+        public string? CancellationFeeEligibility { get; set; }
         public string? ActualsNote { get; set; }
         public DiscountType? ActualsDiscountTypeSnapshot { get; set; }
         public decimal? ActualsDiscountValueSnapshot { get; set; }

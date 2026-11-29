@@ -17,6 +17,7 @@ namespace WashGo.EntityFrameworkCore.BuilderConfiguration
             builder.Property(x => x.Id).HasValueGenerator<SequentialGuidValueGenerator>();
             builder.Property<NpgsqlTsVector>("SearchVector");
             builder.Property(x => x.Amount).HasPrecision(18, 2);
+            builder.Property(x => x.MerchantCommissionReversed).HasColumnType("numeric(18,2)");
             builder.Property(x => x.CommissionRateSnapshot).HasPrecision(5, 2);
             builder.Property(x => x.FinancialSnapshotBasis).HasMaxLength(40);
             builder.HasIndex(x => x.OriginalPaymentTransactionId);

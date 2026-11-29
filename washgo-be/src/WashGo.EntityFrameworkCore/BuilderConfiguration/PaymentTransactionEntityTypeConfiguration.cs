@@ -29,6 +29,11 @@ namespace WashGo.EntityFrameworkCore.BuilderConfiguration
                 .HasFilter("is_active_session = true AND is_deleted = false");
             builder.Property(x => x.ProviderTransactionId).HasMaxLength(120);
             builder.Property(x => x.Amount).HasPrecision(18, 2);
+            builder.Property(x => x.QuotedCommissionBase).HasColumnType("numeric(18,2)");
+            builder.Property(x => x.QuotedStorageCommissionBase).HasColumnType("numeric(18,2)");
+            builder.Property(x => x.MerchantCommission).HasColumnType("numeric(18,2)");
+            builder.Property(x => x.PlatformFeeCommission).HasColumnType("numeric(18,2)");
+            builder.Property(x => x.MerchantCancellationShare).HasColumnType("numeric(18,2)");
             builder.Property(x => x.LaundryAmount).HasPrecision(18, 2);
             builder.Property(x => x.StorageAmount).HasPrecision(18, 2);
             builder.Property(x => x.CancellationAmount).HasPrecision(18, 2);
