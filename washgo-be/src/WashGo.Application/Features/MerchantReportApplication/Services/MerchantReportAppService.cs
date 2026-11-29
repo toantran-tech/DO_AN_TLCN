@@ -280,12 +280,15 @@ namespace WashGo.Application.Features.MerchantReportApplication.Services
                 GeneratedAt = DateTime.UtcNow,
                 Kpis = new MerchantReportKpisDto
                 {
-                    GrossLaundryRevenue = Kpi(cur.Gross, prev.Gross),
+                    GrossLaundryRevenue = Kpi(cur.Gross - cur.CancellationFeeIncome - cur.StorageFeeGross,
+                        prev.Gross - prev.CancellationFeeIncome - prev.StorageFeeGross),
                     Refunds = Kpi(cur.Refunds, prev.Refunds),
                     NetRevenue = Kpi(cur.Net, prev.Net),
                     Commission = Estimated(Kpi(cur.Commission, prev.Commission)),
                     MerchantPayout = Estimated(Kpi(cur.Payout, prev.Payout)),
                     FeesCollected = Kpi(cur.Fees, prev.Fees),
+                    CancellationFeeIncome = Kpi(cur.CancellationFeeIncome, prev.CancellationFeeIncome),
+                    StorageFeeIncome = Kpi(cur.StorageFeeIncome, prev.StorageFeeIncome),
                     OrdersCreated = Kpi(createdCur.Values.Sum(), createdPrev.Values.Sum()),
                     OrdersCompleted = Kpi(completedCur.Values.Sum(), completedPrev.Values.Sum()),
                     OrdersCancelled = Kpi(cancelledCur, cancelledPrev),
@@ -348,7 +351,9 @@ namespace WashGo.Application.Features.MerchantReportApplication.Services
             await snapshot.CompleteAsync();
             return Success(new MerchantLifetimeFinanceDto
             {
-                GrossLaundryRevenue = totals.Gross, Refunds = totals.Refunds, NetRevenue = totals.Net,
+                GrossLaundryRevenue = totals.Gross - totals.CancellationFeeIncome - totals.StorageFeeGross, Refunds = totals.Refunds, NetRevenue = totals.Net,
+                CancellationFeeIncome = totals.CancellationFeeIncome,
+                StorageFeeIncome = totals.StorageFeeIncome,
                 PointsFunding = totals.PointsFunding,
                 Commission = totals.Commission, MerchantPayout = totals.Payout, FeesCollected = totals.Fees,
                 PaidOrderCount = totals.PaidOrders, CommissionComplete = totals.CommissionComplete,
@@ -431,6 +436,8 @@ namespace WashGo.Application.Features.MerchantReportApplication.Services
             KpiRow(r.Kpis.Commission.IsEstimated ? "Hoa hồng (tạm tính, thiếu tỷ lệ chốt)" : "Hoa hồng", r.Kpis.Commission);
             KpiRow(r.Kpis.MerchantPayout.IsEstimated ? "Thu nhập phát sinh (tạm tính, chưa phải số đã chi trả)" : "Thu nhập phát sinh (chưa phải số đã chi trả)", r.Kpis.MerchantPayout);
             KpiRow("Phí hủy/lưu kho đã thu", r.Kpis.FeesCollected);
+            KpiRow("Thu nhập Merchant từ phí hủy", r.Kpis.CancellationFeeIncome);
+            KpiRow("Thu nhập Merchant từ phí lưu kho", r.Kpis.StorageFeeIncome);
             KpiRow("Đơn tạo", r.Kpis.OrdersCreated);
             KpiRow("Đơn hoàn thành", r.Kpis.OrdersCompleted);
             KpiRow("Đơn hủy", r.Kpis.OrdersCancelled);

@@ -1,6 +1,7 @@
 using System;
 using System.Linq;
 using System.Net;
+using System.Text.Json;
 using System.Threading.Tasks;
 using Volo.Abp.Uow;
 using Volo.Abp.Domain.Repositories;
@@ -115,6 +116,16 @@ public partial class PaymentAppService
                 PaymentPurpose.Combined => "TOTAL", _ => "PAY"
             }, order.OrderCode, command.PaymentMethod);
             var laundry = summary == null ? (purpose == PaymentPurpose.Order ? amount : 0m) : OutstandingOf(summary, PaymentPurpose.Order);
+            var commissionQuote = purpose == PaymentPurpose.CancellationFee ? null :
+                summary ?? await BuildObligationsAsync(order, DateTime.UtcNow);
+            var storagePortions = new List<StorageCommissionPortion>();
+            if (commissionQuote?.Obligations.Any(x => x.Purpose == PaymentPurpose.OverdueStorageFee) == true)
+            {
+                var cycles = LazyServiceProvider.LazyGetRequiredService<IRepository<OrderStorageCycle, Guid>>();
+                storagePortions = StorageCommissionQuote.Build(order, await cycles.GetListAsync(x => x.OrderId == order.Id),
+                    commissionQuote.ComputedAt, await _settings.ForOrderAsync(order));
+            }
+            var quotedStorage = storagePortions.Sum(x => x.Due);
             var transactionToCreate = new PaymentTransaction
             {
                 OrderId = order.Id, TransactionReference = reference, PaymentMethod = command.PaymentMethod,
@@ -122,6 +133,10 @@ public partial class PaymentAppService
                 SessionState = PaymentSessionState.Creating, IsActiveSession = true,
                 MerchantIdSnapshot = order.MerchantId, CommissionRateSnapshot = order.CommissionRateApplied,
                 FinancialSnapshotBasis = "payment-created",
+                QuotedCommissionBase = commissionQuote == null ? null : quotedStorage +
+                    commissionQuote.Obligations.Where(x => x.Purpose == PaymentPurpose.Order).Sum(x => x.Due),
+                QuotedStorageCommissionBase = commissionQuote == null ? null : quotedStorage,
+                QuotedStorageAllocationJson = storagePortions.Count == 0 ? null : JsonSerializer.Serialize(storagePortions),
                 LoyaltyVersion = laundry > 0m ? 1 : 0,
                 PointsToRedeem = command.PointsToRedeem,
                 LaundryAmount = laundry,

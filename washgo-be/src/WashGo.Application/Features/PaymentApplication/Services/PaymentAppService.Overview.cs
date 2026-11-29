@@ -6,6 +6,7 @@ using WashGo.Application.Contracts.Features.PaymentContracts.Results;
 using WashGo.Application.Contracts.Features.WashOrderContracts.Results;
 using WashGo.Application.Features.WashOrderApplication.Services;
 using WashGo.Core.Domain.Shared.Bases;
+using WashGo.Domain.Entities.Finance;
 using WashGo.Domain.Entities.Payment;
 using WashGo.Domain.Entities.WashOrder;
 using WashGo.Domain.Shared.Enums;
@@ -44,7 +45,23 @@ public partial class PaymentAppService
         var now = DateTime.UtcNow;
         var merchantId = CurrentUser.Id;
         var query = (await _orders.GetQueryableAsync()).Where(x => orderIds.Contains(x.Id) && !x.IsDeleted);
-        if (role == "Merchant") query = query.Where(x => x.MerchantId == merchantId);
+        if (role == "Merchant")
+        {
+            if (includeFinance)
+            {
+                var offsets = await LazyServiceProvider.LazyGetRequiredService<IRepository<MerchantCancellationOffset, Guid>>().GetQueryableAsync();
+                var storage = await LazyServiceProvider.LazyGetRequiredService<IRepository<MerchantStorageAllocation, Guid>>().GetQueryableAsync();
+                var historicalPayments = (await _transactionRepo.GetQueryableAsync())
+                    .MerchantAllocations(offsets, storage)
+                    .Where(x => x.CompletedAt != null && x.FinancialSnapshotBasis != null && x.MerchantIdSnapshot == merchantId);
+                var historicalRefunds = (await _refundRequestRepo.GetQueryableAsync())
+                    .Where(x => !x.IsDeleted && !x.IsExcessPayment && x.Status == RefundRequestStatus.Refunded &&
+                        x.FinancialSnapshotBasis != null && x.MerchantIdSnapshot == merchantId);
+                query = query.Where(x => x.MerchantId == merchantId || historicalPayments.Any(p => p.OrderId == x.Id) ||
+                    historicalRefunds.Any(r => r.OrderId == x.Id));
+            }
+            else query = query.Where(x => x.MerchantId == merchantId);
+        }
         var orders = await AsyncExecuter.ToListAsync(query);
         if (orders.Count == 0) return [];
         var ids = orders.Select(x => x.Id).ToArray();
@@ -68,12 +85,20 @@ public partial class PaymentAppService
         {
             financeRows.AddRange(orders.Select(x => new WashOrderResultDto
                 { Id = x.Id, MerchantId = x.MerchantId, CommissionRateApplied = x.CommissionRateApplied }));
-            await LazyServiceProvider.LazyGetRequiredService<OrderFinanceEnricher>().FillAsync(financeRows, role);
+            await LazyServiceProvider.LazyGetRequiredService<OrderFinanceEnricher>().FillAsync(financeRows, role, merchantId);
         }
         var financeById = financeRows.ToDictionary(x => x.Id);
         var overview = new Dictionary<Guid, OrderPaymentOverviewDto>();
         foreach (var order in orders)
         {
+            if (role == "Merchant" && order.MerchantId != merchantId)
+            {
+                overview.Add(order.Id, new(order.Id, order.OrderCode, order.Revision, null, "Restricted", [],
+                    new(0, 0, 0, 0, 0), [], null, [],
+                    new(now, "MerchantLedgerOnly", 0m, null, null, null), null, false, false,
+                    new(0m, 0m, 0, 0), new(0m, 0m, 0, 0), 0m, financeById[order.Id].MerchantFinance));
+                continue;
+            }
             var summary = BuildObligations(order, now, OrderOperationalPolicy.Resolve(order, settings),
                 needsConfirmation.Contains(order.Id));
             var candidates = transactions[order.Id].Where(PaymentSessionRules.BlocksNewPayment)
@@ -163,10 +188,28 @@ public partial class PaymentAppService
             (x.Status is PaymentTransactionStatus.Succeeded or PaymentTransactionStatus.Refunded or PaymentTransactionStatus.RequiresReview))
             .Sum(x => x.Amount);
 
+        var merchantFinance = finance?.MerchantFinance;
+        if (merchantFinance?.CommissionSnapshot is { Status: "Provisional" } provisional &&
+            pricingConfirmed && order.CommissionRateApplied is { } provisionalRate)
+        {
+            var capturedBase = StaffPaymentRole() == "Admin" ? current?.QuotedCommissionBase : null;
+            var estimatedBase = Math.Max(0m, (capturedBase ??
+                ((summary.Obligations.FirstOrDefault(x => x.Purpose == PaymentPurpose.Order)?.Due ?? 0m) +
+                    (merchantFinance.StorageShare?.GrossQuoted ?? 0m))) - (applicable ?? 0));
+            var estimatedCommission = CommissionMath.Of(estimatedBase, provisionalRate);
+            merchantFinance = merchantFinance with
+            {
+                CommissionSnapshot = provisional with
+                {
+                    Base = estimatedBase, Rate = provisionalRate, Commission = estimatedCommission,
+                    AfterCommission = estimatedBase - estimatedCommission
+                }
+            };
+        }
         return new(order.Id, order.OrderCode, order.Revision, order.FinalAmount > 0 ? order.FinalAmount : null,
             pricingConfirmed ? "Confirmed" : "Provisional", lines, pointsView, sessions, current?.Id,
             reasons.Distinct().ToArray(), totals, applicable, summary.Settled, reconciliation, regularRefund, excessRefund,
-            unapplied, finance?.MerchantFinance);
+            unapplied, merchantFinance);
     }
 
     private static PaymentRefundSummaryDto SummarizeRefunds(IEnumerable<RefundRequest> refunds)

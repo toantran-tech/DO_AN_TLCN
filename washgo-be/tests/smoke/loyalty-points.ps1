@@ -123,12 +123,17 @@ COMMIT;
     $commissions=(Call-Api Post '/finance/commissions' @{fromDate=$from;toDate=$to;merchantId=$merchantId} $admin).data
     if(($commissions|Select-Object -First 1).pointsFunding -lt 36000){throw 'Merchant commission omitted WashGo points funding.'}
     $view=(Call-Api Get "/wash-order/$id" $null $admin).data
-    if($view.collectedLaundryAmount -ne 180000 -or $view.commissionOnCollected -ne 36000 -or $view.merchantPayoutOnCollected -ne 144000){throw 'Merchant lost payout when Customer used points.'}
+    if($view.collectedLaundryAmount -ne 180000 -or $view.commissionOnCollected -ne 28800 -or $view.merchantPayoutOnCollected -ne 151200){throw 'Merchant funding or commission on cash basis is incorrect.'}
     $overview=(Call-Api Get $overviewPath $null $admin).data
     if($overview.points.held -ne 0 -or $overview.points.redeemed -ne 36000 -or !$overview.obligationSettled -or
        $overview.totals.cashOutstandingAfterPoints -ne 0 -or $overview.totals.cashPaid -ne 144000 -or
        $overview.merchantFinance.cashCollected -ne 144000 -or $overview.merchantFinance.pointsFunded -ne 36000){
         throw 'Staff overview misclassified redeemed points or attributed cash.'
+    }
+    $locked=$overview.merchantFinance.commissionSnapshot
+    if($locked.status -ne 'Locked' -or $locked.base -ne 144000 -or $locked.rate -ne 20 -or
+       $locked.commission -ne 28800 -or $locked.afterCommission -ne 115200 -or $locked.version -ne 2 -or !$locked.lockedAt){
+        throw "Expected a locked v2 commission snapshot with base 144000, rate 20, commission 28800 and afterCommission 115200. Got $($locked | ConvertTo-Json -Compress)"
     }
     $listed=(Call-Api Post '/wash-order/filter' @{keyword=$overview.orderCode;page=1;take=20} $admin).list |
         Where-Object { $_.id -eq $id } | Select-Object -First 1
@@ -147,6 +152,8 @@ COMMIT;
        $overview.refunds.refundedAmount -ne 144000 -or $overview.merchantFinance.cashRefunded -ne 144000){
         throw 'Staff overview misclassified cash or points refunds.'
     }
+    if($overview.merchantFinance.commissionSnapshot.base -ne 144000 -or $overview.merchantFinance.commission -ne 0 -or
+       $overview.merchantFinance.payout -ne 0){throw 'Refunds changed the locked basis or left a settlement balance.'}
     $failedOrder=New-LoyaltyOrder
     $failed=(Call-Api Post '/payment/create-url' @{orderId=$failedOrder.id;paymentMethod=2;pointsToRedeem=1000} $customer).data
     Assert-Status 400 Post '/payment/callback' @{orderId=$failedOrder.id;transactionReference=$failed.transactionReference;success=$false} $admin

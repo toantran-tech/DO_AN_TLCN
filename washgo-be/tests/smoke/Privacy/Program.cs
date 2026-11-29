@@ -1,4 +1,5 @@
 using System.Text.Json;
+using WashGo.Application.Features.AuditApplication.Services;
 using WashGo.Application.Contracts.Features.NotificationContracts.Results;
 using WashGo.Application.Contracts.Features.WashOrderContracts.Results;
 using WashGo.Application.Features.NotificationApplication.Services;
@@ -7,6 +8,20 @@ using WashGo.Application.Features.WashOrderApplication.Services;
 using WashGo.Domain.Shared.Enums;
 
 static void Check(bool passed, string error) { if (!passed) throw new InvalidOperationException(error); }
+const string publicOrderCode = "WG2611252083";
+foreach (var type in new[] { "Order", "WashOrder", "OrderRating", "Incident", "RefundRequest" })
+{
+    Check(AuditLogWriter.PublicResourceCode(type, publicOrderCode) == publicOrderCode,
+        "Public order code was masked for " + type);
+    Check(AuditLogWriter.PublicResourceCode(type, "Phone 0123456789") == "Phone [number]",
+        "Resource code exposed free-text phone data for " + type);
+    Check(AuditLogWriter.PublicResourceCode(type, publicOrderCode + " 0123456789")!.Contains("[number]"),
+        "Only a complete public code may bypass masking.");
+}
+Check(AuditLogWriter.PublicResourceCode("Unknown", publicOrderCode) == "WG[number]",
+    "Unknown resource type bypassed masking.");
+Check(AuditLogWriter.Scrub(publicOrderCode + " 0123456789") == "WG[number] [number]",
+    "Free-text masking changed while preserving public resource codes.");
 var merchant = Guid.NewGuid(); var shipper = Guid.NewGuid(); var customer = Guid.NewGuid();
 const string staffSecret = "staff-private@example.com";
 const string customerSecret = "customer-private@example.com";
