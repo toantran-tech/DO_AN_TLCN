@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Linq;
 using System.Net;
 using System.Threading.Tasks;
+using Volo.Abp.Auditing;
 using Volo.Abp.Domain.Repositories;
 using Volo.Abp.Uow;
 using WashGo.Application.Contracts.Features.AuthContracts.Commands;
@@ -12,6 +13,7 @@ using WashGo.Application.Features.AuditApplication.Services;
 using WashGo.Core.Domain.Shared.Bases;
 using WashGo.Domain.Entities.Audit;
 using WashGo.Domain.Entities.Identity;
+using WashGo.Domain.Entities.WashOrder.Interfaces;
 using WashGo.Domain.Shared.Enums;
 using PasswordHasher = global::BCrypt.Net.BCrypt;
 using System.Linq.Expressions;
@@ -28,13 +30,15 @@ namespace WashGo.Application.Features.AuthApplication.Services
         private readonly IRepository<User, Guid> _userRepo;
         private readonly IRepository<RefreshToken, Guid> _tokenRepo;
         private readonly IRepository<AuditLog, Guid> _auditRepo;
+        private readonly IWashOrderRepository _locks;
 
         public AccountSecurityAppService(IRepository<User, Guid> userRepo, IRepository<RefreshToken, Guid> tokenRepo,
-            IRepository<AuditLog, Guid> auditRepo)
+            IRepository<AuditLog, Guid> auditRepo, IWashOrderRepository locks)
         {
             _userRepo = userRepo;
             _tokenRepo = tokenRepo;
             _auditRepo = auditRepo;
+            _locks = locks;
         }
 
         public async Task<BaseResponse<SecurityStatusDto>> GetStatusAsync(Guid userId, Guid sessionId)
@@ -55,18 +59,35 @@ namespace WashGo.Application.Features.AuthApplication.Services
             });
         }
 
+        [DisableAuditing]
         public async Task<BaseResponse<bool>> ChangePasswordAsync(Guid userId, Guid sessionId, ChangePasswordCommand command)
         {
             using var uow = UnitOfWorkManager.Begin(requiresNew: true, isTransactional: true);
-            var user = await _userRepo.FindAsync(userId);
+            var user = await FindUserForPasswordChangeAsync(userId);
             if (user == null || user.IsDeleted || !user.IsActive)
                 return NotFound<bool>("Không tìm thấy tài khoản.");
+            var result = await ChangePasswordInUnitOfWorkAsync(user, sessionId, command.CurrentPassword, command.NewPassword,
+                revokeOtherSessions: command.RevokeOtherSessions, confirmationMatches: command.NewPassword == command.ConfirmNewPassword);
+            await uow.CompleteAsync();
+            return result;
+        }
+
+        internal async Task<User?> FindUserForPasswordChangeAsync(Guid userId)
+        {
+            await _locks.AcquireLockAsync($"account-password:{userId:D}");
+            return await _userRepo.FindAsync(userId);
+        }
+
+        // The caller owns the transaction, including completion on failure to persist the audit attempt.
+        internal async Task<BaseResponse<bool>> ChangePasswordInUnitOfWorkAsync(User user, Guid sessionId, string currentPassword,
+            string newPassword, bool revokeOtherSessions = true, bool confirmationMatches = true)
+        {
             if (string.IsNullOrEmpty(user.PasswordHash))
                 return BadRequest<bool>("Tài khoản đăng nhập bằng Google chưa có mật khẩu; hãy dùng Quên mật khẩu để tạo mật khẩu.");
 
             // Repeated wrong current passwords are counted from the audit trail (survives restarts, shared by all servers).
             var since = DateTime.UtcNow - FailedWindow;
-            var failures = await _auditRepo.CountAsync(x => x.ActorId == userId && x.Module == "Auth" && x.Action == "ChangePassword" &&
+            var failures = await _auditRepo.CountAsync(x => x.ActorId == user.Id && x.Module == "Auth" && x.Action == "ChangePassword" &&
                                                             x.Result == AuditResult.Failed && x.ErrorCode == "WrongCurrentPassword" &&
                                                             x.OccurredAt >= since);
             if (failures >= MaxFailedChanges)
@@ -75,35 +96,33 @@ namespace WashGo.Application.Features.AuthApplication.Services
                     Succeeded = false, StatusCode = HttpStatusCode.TooManyRequests,
                     Message = $"Bạn đã nhập sai mật khẩu hiện tại quá {MaxFailedChanges} lần. Vui lòng thử lại sau {FailedWindow.TotalMinutes:0} phút."
                 };
-            if (string.IsNullOrEmpty(command.CurrentPassword) || !PasswordHasher.Verify(command.CurrentPassword, user.PasswordHash))
+            if (string.IsNullOrEmpty(currentPassword) || !PasswordHasher.Verify(currentPassword, user.PasswordHash))
             {
                 await Audit.LogAsync(new AuditEntry("Auth", "ChangePassword", "User", user.Id.ToString(), user.Email)
                 {
-                    Result = AuditResult.Failed, ErrorCode = "WrongCurrentPassword"
+                    ActorId = user.Id, Result = AuditResult.Failed, ErrorCode = "WrongCurrentPassword"
                 });
-                await uow.CompleteAsync();
                 return BadRequest<bool>("Mật khẩu hiện tại không đúng.");
             }
-            var passwordError = AuthAppService.ValidatePassword(command.NewPassword);
+            var passwordError = AuthAppService.ValidatePassword(newPassword);
             if (passwordError != null)
                 return BadRequest<bool>(passwordError);
-            if (command.NewPassword != command.ConfirmNewPassword)
+            if (!confirmationMatches)
                 return BadRequest<bool>("Xác nhận mật khẩu mới không khớp.");
-            if (PasswordHasher.Verify(command.NewPassword, user.PasswordHash))
+            if (PasswordHasher.Verify(newPassword, user.PasswordHash))
                 return BadRequest<bool>("Mật khẩu mới phải khác mật khẩu hiện tại.");
 
             var now = DateTime.UtcNow;
-            user.PasswordHash = PasswordHasher.HashPassword(command.NewPassword);
+            user.PasswordHash = PasswordHasher.HashPassword(newPassword);
             user.PasswordChangedAt = now;
             user.UpdatedAt = now;
             await _userRepo.UpdateAsync(user, autoSave: true);
             var key = await KeyOfAsync(sessionId);
-            var revoked = command.RevokeOtherSessions ? await RevokeAsync(userId, x => x.Id != sessionId && (x.SessionKey ?? x.Id) != key) : 0;
+            var revoked = revokeOtherSessions ? await RevokeAsync(user.Id, x => x.Id != sessionId && (x.SessionKey ?? x.Id) != key) : 0;
             await Audit.LogAsync(new AuditEntry("Auth", "ChangePassword", "User", user.Id.ToString(), user.Email)
             {
-                ChangedFields = ["password"], Details = new { revokedOtherSessions = revoked }
+                ActorId = user.Id, ChangedFields = ["password"], Details = new { revokedOtherSessions = revoked }
             });
-            await uow.CompleteAsync();
             return Success(true, revoked > 0
                 ? $"Đổi mật khẩu thành công. Đã đăng xuất {revoked} phiên khác."
                 : "Đổi mật khẩu thành công.");
