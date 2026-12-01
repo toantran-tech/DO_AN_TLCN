@@ -13,7 +13,4 @@ public class UpdateCustomerProfileCommand
     public string City { get; set; } = string.Empty;
     /// <summary>Ảnh đã upload qua /files/images; null = giữ nguyên, chuỗi rỗng = xóa avatar.</summary>
     public string? AvatarUrl { get; set; }
-    /// <summary>Mật khẩu mới; gửi cùng CurrentPassword khi muốn đổi.</summary>
-    public string? Password { get; set; }
-    public string? CurrentPassword { get; set; }
 }
