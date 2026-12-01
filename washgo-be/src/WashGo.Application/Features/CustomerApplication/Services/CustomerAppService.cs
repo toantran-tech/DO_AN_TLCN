@@ -72,6 +72,14 @@ public class CustomerAppService : WashGoAppService, ICustomerAppService
         if (user == null || !user.IsActive || customer == null)
             return NotFound<CustomerProfileDto>("Không tìm thấy hồ sơ khách hàng đang hoạt động.");
 
+        if (phone != user.Phone)
+        {
+            // Same lock key as the Shipper/Admin phone writers, so two accounts cannot claim one number at once.
+            await _orders.AcquireLockAsync($"shipper-phone:{phone}");
+            if (await _users.AnyAsync(x => x.Phone == phone && !x.IsDeleted && x.Id != user.Id))
+                return BadRequest<CustomerProfileDto>("Số điện thoại này đã được sử dụng.");
+        }
+
         if (command.AvatarUrl != null)
         {
             var avatar = Clean(command.AvatarUrl);
