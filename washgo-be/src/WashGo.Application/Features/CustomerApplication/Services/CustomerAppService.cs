@@ -1,5 +1,4 @@
 ﻿using Microsoft.Extensions.Configuration;
-using Volo.Abp.Auditing;
 using Volo.Abp.Authorization;
 using Volo.Abp.Domain.Repositories;
 using Volo.Abp.Uow;
@@ -8,7 +7,6 @@ using WashGo.Application.Contracts.Features.CustomerContracts.Results;
 using WashGo.Application.Contracts.Features.CustomerContracts.Services;
 using WashGo.Application.Features.AuditApplication;
 using WashGo.Application.Features.AuditApplication.Services;
-using WashGo.Application.Features.AuthApplication.Services;
 using WashGo.Application.Features.FileApplication.Services;
 using WashGo.Core.Domain.Shared.Bases;
 using WashGo.Domain.Entities.Identity;
@@ -47,7 +45,6 @@ public class CustomerAppService : WashGoAppService, ICustomerAppService
         return Success(await ToDtoAsync(user, customer));
     }
 
-    [DisableAuditing]
     public async Task<BaseResponse<CustomerProfileDto>> UpdateMyProfileAsync(UpdateCustomerProfileCommand command)
     {
         var id = GetCustomerId();
@@ -68,47 +65,22 @@ public class CustomerAppService : WashGoAppService, ICustomerAppService
             return BadRequest<CustomerProfileDto>("Vui lòng nhập tỉnh/thành phố.");
         if (address.Length > 500 || city.Length > 100)
             return BadRequest<CustomerProfileDto>("Địa chỉ tối đa 500 ký tự; tỉnh/thành phố tối đa 100 ký tự.");
-        var password = command.Password;
-        var currentPassword = command.CurrentPassword;
-        if ((password == null) != (currentPassword == null))
-            return BadRequest<CustomerProfileDto>("Vui lòng nhập mật khẩu hiện tại và mật khẩu mới.");
-
-        var sessionId = Guid.Empty;
-        if (password != null && !Guid.TryParse(CurrentUser.FindClaim("session_id")?.Value, out sessionId))
-            throw new AbpAuthorizationException();
-
-        // Profile and password changes must commit together.
+        // Both tables must commit together, even when this service is called outside HTTP.
         using var uow = UnitOfWorkManager.Begin(requiresNew: true, isTransactional: true);
-        var security = password == null ? null : LazyServiceProvider.LazyGetRequiredService<AccountSecurityAppService>();
-        var user = security == null ? await _users.FindAsync(id) : await security.FindUserForPasswordChangeAsync(id);
+        var user = await _users.FindAsync(id);
         var customer = await _customers.FindAsync(id);
-        if (user == null || user.IsDeleted || !user.IsActive || customer == null)
+        if (user == null || !user.IsActive || customer == null)
             return NotFound<CustomerProfileDto>("Không tìm thấy hồ sơ khách hàng đang hoạt động.");
 
-        var avatar = user.Avatar;
         if (command.AvatarUrl != null)
         {
-            avatar = Clean(command.AvatarUrl);
+            var avatar = Clean(command.AvatarUrl);
             // A new avatar must be an existing upload of this account (UC 1.1.5 9c).
             if (avatar != null && avatar != user.Avatar &&
                 (await UploadStorage.ValidateOwnedImagesAsync(LazyServiceProvider.LazyGetRequiredService<ObjectStorage>(), [avatar], user.Id, 1)).Error != null)
                 return BadRequest<CustomerProfileDto>("Không thể upload ảnh. Vui lòng thử lại.");
+            user.Avatar = avatar;
         }
-
-        if (security != null && currentPassword != null && password != null)
-        {
-            var result = await security.ChangePasswordInUnitOfWorkAsync(user, sessionId, currentPassword, password);
-            if (!result.Succeeded)
-            {
-                await uow.CompleteAsync();
-                return new BaseResponse<CustomerProfileDto>
-                {
-                    Message = result.Message, StatusCode = result.StatusCode, Errors = result.Errors, Meta = result.Meta
-                };
-            }
-        }
-
-        user.Avatar = avatar;
         user.FullName = name;
         user.Phone = phone;
         user.UpdatedAt = DateTime.UtcNow;
