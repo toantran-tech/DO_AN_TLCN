@@ -26,17 +26,49 @@ function Get-RemoteBranches {
         'refs/heads/develop:refs/remotes/origin/develop', 'refs/heads/main:refs/remotes/origin/main') | Out-Host
 }
 
-function Merge-Branch([string]$HeadBranch, [string]$BaseBranch, [string]$HeadCommit) {
-    $open = Invoke-Native gh @('pr', 'list', '--repo', $repository, '--state', 'open',
-        '--base', $BaseBranch, '--head', $HeadBranch, '--json', 'number,isCrossRepository') | ConvertFrom-Json
-    $existing = @($open | Where-Object { $_ -and !$_.isCrossRepository })
+function Find-OpenPullRequest([string]$HeadBranch, [string]$BaseBranch) {
+    $owner = ($repository -split '/')[0]
+    $head = [Uri]::EscapeDataString("${owner}:$HeadBranch")
+    $base = [Uri]::EscapeDataString($BaseBranch)
+    $existing = @(Invoke-Native gh @('api', "repos/$repository/pulls?state=open&head=$head&base=$base", '--jq', '.[].number'))
     if ($existing.Count -gt 1) { throw "Multiple open PRs found for $HeadBranch -> $BaseBranch." }
-    if ($existing.Count -eq 1) {
-        $reference = [string]$existing[0].number
-    } else {
-        $reference = Invoke-Native gh @('pr', 'create', '--repo', $repository, '--base', $BaseBranch, '--head', $HeadBranch,
-            '--title', "Merge $HeadBranch into $BaseBranch", '--body', "Promote commit $HeadCommit from $HeadBranch into $BaseBranch.")
+    if ($existing.Count -eq 1) { return [string]$existing[0] }
+}
+
+function Get-OrCreatePullRequest([string]$HeadBranch, [string]$BaseBranch, [string]$HeadCommit) {
+    for ($attempt = 1; $attempt -le 3; $attempt++) {
+        $existing = Find-OpenPullRequest $HeadBranch $BaseBranch
+        if ($existing) { return $existing }
+
+        $arguments = @('api', '--method', 'POST', "repos/$repository/pulls",
+            '-f', "head=$HeadBranch", '-f', "base=$BaseBranch",
+            '-f', "title=Merge $HeadBranch into $BaseBranch",
+            '-f', "body=Promote commit $HeadCommit from $HeadBranch into $BaseBranch.", '--jq', '.number')
+        $previousPreference = $ErrorActionPreference
+        try {
+            $ErrorActionPreference = 'Continue'
+            $response = & gh @arguments 2>&1
+            $exitCode = $LASTEXITCODE
+        } finally {
+            $ErrorActionPreference = $previousPreference
+        }
+        $result = ($response -join [Environment]::NewLine).Trim()
+        if ($exitCode -eq 0 -and $result -match '^\d+$') { return $result }
+
+        # A failed response can arrive after GitHub has already created the PR.
+        $existing = Find-OpenPullRequest $HeadBranch $BaseBranch
+        if ($existing) { return $existing }
+        if ($attempt -eq 3 -or $result -notmatch 'HTTP (500|502|503|504)\b|timed out|connection reset|unexpected EOF') {
+            throw "Cannot create PR $HeadBranch -> $BaseBranch (exit $exitCode). $result"
+        }
+        $delay = 5 * $attempt
+        Write-Warning "GitHub did not confirm PR creation for $HeadBranch -> $BaseBranch. Retrying in $delay seconds."
+        Start-Sleep -Seconds $delay
     }
+}
+
+function Merge-Branch([string]$HeadBranch, [string]$BaseBranch, [string]$HeadCommit) {
+    $reference = Get-OrCreatePullRequest $HeadBranch $BaseBranch $HeadCommit
 
     $deadline = [DateTime]::UtcNow.AddMinutes($TimeoutMinutes)
     $lastStatus = ''
@@ -86,9 +118,9 @@ try {
     if (!$sourceBranch -or $sourceBranch -in @('develop', 'main')) {
         throw 'Run this script from a feature or fix branch.'
     }
-    # The local helper can be used before it is added to the repository.
+    # Allow a local copy or unstaged fixes to the helper itself.
     $changes = Invoke-Native git @('status', '--porcelain', '--untracked-files=all') |
-        Where-Object { $_ -ne '?? washgo-be/tools/ci/Promote-Branches.ps1' }
+        Where-Object { $_ -notin @('?? washgo-be/tools/ci/Promote-Branches.ps1', ' M washgo-be/tools/ci/Promote-Branches.ps1') }
     if ($changes) {
         throw 'Commit the intended changes and leave the working tree clean before running this script.'
     }
