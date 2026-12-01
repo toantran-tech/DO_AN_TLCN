@@ -140,6 +140,48 @@ try {
         Call-Api Put '/customer/me' @{ fullName = 'Profile Smoke Test'; phone='0912345678'; address = '1 Kept Street'; city='Test City'; avatarUrl = '' } $token | Out-Null
         if ($null -ne (Call-Api Get '/customer/me' $null $token).data.avatarUrl) { throw 'Avatar not cleared.' }
 
+        $oldPassword = 'Customer@123'
+        $newPassword = "Profile@$([Guid]::NewGuid().ToString('N'))1"
+        $otherSession = (Call-Api Post '/auth/login' @{email=$email;password=$oldPassword} $null).data
+        $passwordUpdate = @{
+            fullName='Customer Password Updated'; phone='0912345678'; address='2 Updated Street'; city='Test City'
+            password=$newPassword; currentPassword=$oldPassword
+        }
+        $beforePassword = (Call-Api Get '/customer/me' $null $token).data
+        foreach ($changes in @(
+            @{currentPassword=$null}, @{password=$null}, @{currentPassword='Wrong@123'},
+            @{password='short'}, @{password=$oldPassword}
+        )) {
+            $invalid = $passwordUpdate.Clone()
+            foreach ($key in $changes.Keys) { $invalid[$key] = $changes[$key] }
+            Assert-Status 400 Put '/customer/me' $invalid $token
+        }
+        $afterRejectedPassword = (Call-Api Get '/customer/me' $null $token).data
+        if (($beforePassword | ConvertTo-Json -Compress) -ne ($afterRejectedPassword | ConvertTo-Json -Compress)) {
+            throw 'A rejected password change modified the profile.'
+        }
+        $changed = Call-Api Put '/customer/me' $passwordUpdate $token
+        $changedProfile = (Call-Api Get '/customer/me' $null $token).data
+        if (!$changed.succeeded -or $changedProfile.fullName -ne $passwordUpdate.fullName -or
+            $changedProfile.address -ne $passwordUpdate.address -or
+            ($changed.data.PSObject.Properties.Name -match 'password') -or
+            !(Call-Api Get '/auth/security' $null $token).data.passwordChangedAt) {
+            throw 'Profile and password change failed or returned sensitive fields.'
+        }
+        Assert-Status 401 Get '/customer/me' $null $otherSession.accessToken
+        Assert-Status 400 Post '/auth/login' @{email=$email;password=$oldPassword} $null
+        $newSession = (Call-Api Post '/auth/login' @{email=$email;password=$newPassword} $null).data
+        Call-Api Post '/auth/logout' @{refreshToken=$newSession.refreshToken} $newSession.accessToken | Out-Null
+
+        foreach ($attempt in 1..4) {
+            Assert-Status 400 Post '/auth/change-password' @{
+                currentPassword="Wrong@$attempt"; newPassword='Another@123'; confirmNewPassword='Another@123'
+            } $token
+        }
+        $passwordUpdate.currentPassword = $newPassword
+        $passwordUpdate.password = 'Another@123'
+        Assert-Status 429 Put '/customer/me' $passwordUpdate $token
+
         # Totals come from real orders (UC 1.1.4).
         $seedNow = (Call-Api Get '/customer/me' $null $seed.data.accessToken).data
         $dbOrders = Sql "SELECT count(*) FROM washgo.orders WHERE customer_id='$seedId' AND NOT is_deleted AND status<>99;"
@@ -175,7 +217,7 @@ try {
     finally {
         Call-Api Post '/auth/logout' @{ refreshToken = $admin.data.refreshToken } $admin.data.accessToken | Out-Null
     }
-    Write-Output 'PASS: ten-digit phone, required address/city, length limits, no District, User synchronization, avatar ownership/save/keep/clear, totals and authorization.'
+    Write-Output 'PASS: profile validation and ownership, avatar save/keep/clear, totals, atomic password update, session revocation and shared password attempt limit.'
     Write-Output "Development test account retained: $email"
 }
 finally {
