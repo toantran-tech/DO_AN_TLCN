@@ -243,7 +243,9 @@ namespace WashGo.Application.Features.ShipperApplication.Services
                 AuthProvider = AuthProvider.Local,
                 FullName = fullName,
                 Phone = phone,
-                IsActive = true
+                IsActive = true,
+                // The emailed password is temporary: business APIs stay closed until it is replaced.
+                RequiresPasswordChange = true
             };
             var shipper = new Shipper(GuidGenerator.Create())
             {

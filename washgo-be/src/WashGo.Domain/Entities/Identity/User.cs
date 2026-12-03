@@ -30,6 +30,11 @@ namespace WashGo.Domain.Entities.Identity
         public DateTime? LastLoginAt { get; set; }
         /// <summary>Lần đổi/đặt lại mật khẩu gần nhất (null = chưa đổi kể từ khi có trường này).</summary>
         public DateTime? PasswordChangedAt { get; set; }
+        /// <summary>
+        /// Mật khẩu hiện tại là mật khẩu tạm được cấp (tạo Merchant/Shipper): phải đổi trước khi dùng API nghiệp vụ.
+        /// Chỉ tắt cùng giao dịch đổi/đặt lại mật khẩu thành công.
+        /// </summary>
+        public bool RequiresPasswordChange { get; set; }
         public DateTime CreatedAt { get; set; } = DateTime.UtcNow;
         public DateTime UpdatedAt { get; set; } = DateTime.UtcNow;
 

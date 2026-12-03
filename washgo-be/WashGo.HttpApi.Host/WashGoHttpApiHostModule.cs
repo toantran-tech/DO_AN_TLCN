@@ -127,6 +127,10 @@ namespace WashGo.HttpApi.Host
                             AuthFailureResponses.Remember(tokenContext.HttpContext, reason, tokenContext.Principal, accessReason);
                             tokenContext.Fail("Phiên đăng nhập đã hết hiệu lực.");
                         }
+                        else if (user!.RequiresPasswordChange)
+                        {
+                            PasswordChangeGate.Remember(tokenContext.HttpContext);
+                        }
                     },
                     // 401/403 carry meta.code (AccountLocked, AccountDeleted, SessionRevoked, SessionExpired, TokenExpired, ...).
                     OnChallenge = AuthFailureResponses.WriteChallengeAsync,
@@ -312,6 +316,8 @@ namespace WashGo.HttpApi.Host
             app.UseCors();
 
             app.UseAuthentication();
+            // Temporary-password accounts may only change the password, read their sessions or sign out.
+            app.Use(PasswordChangeGate.InvokeAsync);
             app.UseRateLimiter();
             app.UseAuthorization();
 
