@@ -267,7 +267,9 @@ namespace WashGo.Application.Features.MerchantApplication.Services
                     RoleId = role.Id, Email = email, PasswordHash = PasswordHasher.HashPassword(temporaryPassword),
                     AuthProvider = AuthProvider.Local,
                     // Account display names have a 100-character limit; the store retains its full legal name.
-                    FullName = displayName.Length > 100 ? displayName[..100] : displayName, IsActive = true
+                    FullName = displayName.Length > 100 ? displayName[..100] : displayName, IsActive = true,
+                    // The emailed password is temporary: business APIs stay closed until it is replaced.
+                    RequiresPasswordChange = true
                 };
                 entity = new Merchant(user.Id)
                 {

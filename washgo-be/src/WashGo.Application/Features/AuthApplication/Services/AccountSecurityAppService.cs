@@ -95,15 +95,21 @@ namespace WashGo.Application.Features.AuthApplication.Services
                 return BadRequest<bool>("Mật khẩu mới phải khác mật khẩu hiện tại.");
 
             var now = DateTime.UtcNow;
+            // Replacing an issued temporary password always signs out the other sessions: whoever else knew it loses access.
+            var replacedTemporary = user.RequiresPasswordChange;
             user.PasswordHash = PasswordHasher.HashPassword(command.NewPassword);
             user.PasswordChangedAt = now;
             user.UpdatedAt = now;
+            // Cleared only here, after every check above passed, in the same transaction as the new hash.
+            user.RequiresPasswordChange = false;
             await _userRepo.UpdateAsync(user, autoSave: true);
             var key = await KeyOfAsync(sessionId);
-            var revoked = command.RevokeOtherSessions ? await RevokeAsync(userId, x => x.Id != sessionId && (x.SessionKey ?? x.Id) != key) : 0;
+            var revoked = command.RevokeOtherSessions || replacedTemporary
+                ? await RevokeAsync(userId, x => x.Id != sessionId && (x.SessionKey ?? x.Id) != key) : 0;
             await Audit.LogAsync(new AuditEntry("Auth", "ChangePassword", "User", user.Id.ToString(), user.Email)
             {
-                ChangedFields = ["password"], Details = new { revokedOtherSessions = revoked }
+                ChangedFields = replacedTemporary ? ["password", "requiresPasswordChange"] : ["password"],
+                Details = new { revokedOtherSessions = revoked, replacedTemporaryPassword = replacedTemporary }
             });
             await uow.CompleteAsync();
             return Success(true, revoked > 0

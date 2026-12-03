@@ -29,8 +29,13 @@ namespace WashGo.Application.Contracts.Features.AuthContracts.Results
         public string? Phone { get; set; }
         public string Role { get; set; } = string.Empty;
         public string? Avatar { get; set; }
-        /// <summary>True only on the very first successful login of the account.</summary>
+        /// <summary>
+        /// True on the very first successful login, and on every login/refresh/me while <see cref="RequiresPasswordChange"/> is set,
+        /// so a client gate survives reloads, other devices and cleared storage.
+        /// </summary>
         public bool FirstLogin { get; set; }
+        /// <summary>The issued temporary password must be changed; business APIs answer 403 meta.code = PasswordChangeRequired.</summary>
+        public bool RequiresPasswordChange { get; set; }
         /// <summary>Customer has not accepted the current terms version yet (first login or a new version): show the terms.</summary>
         public bool RequiresTermsAcceptance { get; set; }
         public string? TermsVersion { get; set; }

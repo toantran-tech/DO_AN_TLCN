@@ -35,6 +35,7 @@ namespace WashGo.EntityFrameworkCore.BuilderConfiguration
             builder.Property(x => x.DeleteReason).HasMaxLength(500);
             builder.Property(x => x.IsDeleted).HasDefaultValue(false);
             builder.Property(x => x.IsProtected).HasDefaultValue(false);
+            builder.Property(x => x.RequiresPasswordChange).HasDefaultValue(false);
             // Bumped by trigger trg_users_revision on administrative changes; EF reads the new value back.
             builder.Property(x => x.Revision).HasDefaultValue(0L).ValueGeneratedOnAddOrUpdate();
             builder.HasIndex(x => x.RoleId);
