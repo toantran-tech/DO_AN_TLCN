@@ -143,7 +143,8 @@ namespace WashGo.Application.Features.AuthApplication.Services
                     Phone = user.Phone,
                     Role = roleName,
                     Avatar = user.Avatar,
-                    FirstLogin = firstLogin
+                    FirstLogin = firstLogin || user.RequiresPasswordChange,
+                    RequiresPasswordChange = user.RequiresPasswordChange
                 }
             };
             await FillTermsAsync(result.User);
@@ -322,7 +323,8 @@ namespace WashGo.Application.Features.AuthApplication.Services
                 Phone = user.Phone,
                 Role = roleName,
                 Avatar = user.Avatar,
-                FirstLogin = firstLogin
+                FirstLogin = firstLogin || user.RequiresPasswordChange,
+                RequiresPasswordChange = user.RequiresPasswordChange
             };
             await FillTermsAsync(googleUser);
             return Success(new AuthResponseDto
@@ -429,7 +431,9 @@ namespace WashGo.Application.Features.AuthApplication.Services
                     FullName = user.FullName,
                     Phone = user.Phone,
                     Role = roleName,
-                    Avatar = user.Avatar
+                    Avatar = user.Avatar,
+                    FirstLogin = user.RequiresPasswordChange,
+                    RequiresPasswordChange = user.RequiresPasswordChange
                 }
             };
             await FillTermsAsync(result.User);
@@ -763,6 +767,8 @@ namespace WashGo.Application.Features.AuthApplication.Services
             user.PasswordHash = PasswordHasher.HashPassword(command.NewPassword);
             user.UpdatedAt = DateTime.UtcNow;
             user.PasswordChangedAt = DateTime.UtcNow;
+            // The issued temporary password is gone once a reset commits (same transaction as the new hash).
+            user.RequiresPasswordChange = false;
 
             validOtp.IsUsed = true;
             validOtp.UsedAt = DateTime.UtcNow;
@@ -793,7 +799,9 @@ namespace WashGo.Application.Features.AuthApplication.Services
                 FullName = user.FullName,
                 Phone = user.Phone,
                 Role = role?.Name ?? "Customer",
-                Avatar = user.Avatar
+                Avatar = user.Avatar,
+                FirstLogin = user.RequiresPasswordChange,
+                RequiresPasswordChange = user.RequiresPasswordChange
             };
             await FillTermsAsync(result);
 
