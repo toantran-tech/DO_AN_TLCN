@@ -1278,6 +1278,12 @@ namespace WashGo.EntityFrameworkCore.Migrations
                         .HasColumnType("character varying(255)")
                         .HasColumnName("provider_id");
 
+                    b.Property<bool>("RequiresPasswordChange")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("boolean")
+                        .HasDefaultValue(false)
+                        .HasColumnName("requires_password_change");
+
                     b.Property<long>("Revision")
                         .ValueGeneratedOnAddOrUpdate()
                         .HasColumnType("bigint")
