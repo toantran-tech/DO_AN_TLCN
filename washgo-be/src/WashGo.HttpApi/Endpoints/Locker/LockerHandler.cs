@@ -82,6 +82,13 @@ namespace WashGo.HttpApi.Endpoints.Locker
                 .WithSummary("Cập nhật tủ Locker. Khi gửi merchantIds hoặc đổi tọa độ (kể cả merchantIds = null giữ danh sách), kiểm tra lại bán kính phục vụ của mọi Merchant sau thay đổi; cùng mã lỗi như khi thêm. Merchant mới thêm còn cần tài khoản hoạt động và hợp đồng hiệu lực.")
                 .WithOpenApi();
 
+            group.MapPost("/{id:guid}/box-layout/plan", async (Guid id, PlanLockerBoxLayoutCommand command, ILockerAppService svc) =>
+                (await svc.PlanBoxLayoutAsync(id, command)).CustomResult())
+                .RequireAuthorization("AdminOnly")
+                .WithName("Lập kế hoạch cấu hình ô tủ")
+                .WithSummary("Từ số lượng ô theo kích thước (groups: size 1=Nhỏ, 2=Tiêu chuẩn, 3=Lớn; kích thước không gửi = 0 ô; tổng 1–200) trả kế hoạch cụ thể: boxLayout gửi nguyên vào PUT /locker cùng expectedBoxLayoutVersion, ô mới (số nối tiếp số lớn nhất từng dùng) và ô sẽ gỡ (ô Trống/Bảo trì không gắn đơn, số lớn nhất trước). Không đủ ô gỡ được → 409 BoxLayoutBlocked kèm meta.boxes. Không ghi dữ liệu.")
+                .WithOpenApi();
+
             group.MapPut("/box-status", async (UpdateLockerBoxStatusCommand command, ILockerAppService svc) =>
                 (await svc.UpdateBoxStatusAsync(command)).CustomResult())
                 .RequireAuthorization("AdminOnly")

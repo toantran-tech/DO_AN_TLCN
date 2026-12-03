@@ -109,12 +109,29 @@ namespace WashGo.Application.Features.LockerApplication.Services
                 return NotFound<LockerResultDto>("Không tìm thấy thông tin tủ Locker!");
             }
 
+            return Success(await DetailAsync(locker));
+        }
+
+        /// <summary>Locker detail: active boxes in number order, box layout version and (Admin) which boxes can be reconfigured.</summary>
+        private async Task<LockerResultDto> DetailAsync(Locker locker)
+        {
             var dto = ObjectMapper.Map<Locker, LockerResultDto>(locker);
             dto.Boxes = dto.Boxes.Where(b => locker.Boxes.Any(x => x.Id == b.Id && !x.IsDeleted))
                 .OrderBy(b => int.TryParse(b.BoxNumber, out var n) ? n : int.MaxValue).ToList();
             await FillNamesAsync([dto]);
             dto.ImageUrls = ReadImages(locker.Images);
-            return Success(dto);
+            dto.BoxLayoutVersion = LayoutVersion(locker);
+            if (CurrentUser.IsInRole("Admin"))
+            {
+                dto.CanEditBoxLayout = !locker.IsDeleted;
+                var blocked = await BlockedBoxesAsync(locker);
+                foreach (var box in dto.Boxes)
+                {
+                    box.EditBlockedReason = blocked.GetValueOrDefault(box.Id);
+                    box.CanEdit = box.EditBlockedReason == null;
+                }
+            }
+            return dto;
         }
 
         // UC 3.4.2
@@ -232,6 +249,21 @@ namespace WashGo.Application.Features.LockerApplication.Services
                     return BadRequest<LockerResultDto>($"Tối đa {UploadStorage.MaxImagesPerSubmission} ảnh.");
             }
 
+            // Box layout: checked under the locker row lock taken above, which every reservation/slot write also takes,
+            // so no box can become occupied/reserved between this check and the commit.
+            LayoutChange? layoutChange = null;
+            if (command.BoxLayout != null)
+            {
+                if (string.IsNullOrWhiteSpace(command.ExpectedBoxLayoutVersion))
+                    return AdministrativeWriteGuard.Error<LockerResultDto>(HttpStatusCode.BadRequest, "ExpectedBoxLayoutVersionRequired", "Thiếu expectedBoxLayoutVersion (cấu hình ô lúc bạn xem).");
+                if (command.ExpectedBoxLayoutVersion != LayoutVersion(locker))
+                    return AdministrativeWriteGuard.Error<LockerResultDto>(HttpStatusCode.Conflict, "BoxLayoutChanged", "Cấu hình ô của locker đã thay đổi; hãy tải lại.");
+                var (layoutError, change) = await PrepareLayoutAsync(locker, command.BoxLayout);
+                if (layoutError != null)
+                    return layoutError;
+                layoutChange = change;
+            }
+
             var expectedStatus = locker.Status;
             locker.Name = command.Name.Trim();
             locker.Address = command.Address.Trim();
@@ -252,11 +284,26 @@ namespace WashGo.Application.Features.LockerApplication.Services
                     "Tủ đang có ô/đơn cần xử lý hoặc vừa đổi trạng thái; không thể cập nhật trạng thái tủ.");
             if (MerchantIdsOf(command) is { Count: > 0 } newMerchants)
                 await ReplaceMerchantsAsync(locker.Id, newMerchants);
-            var dto = ObjectMapper.Map<Locker, LockerResultDto>(locker);
-            await FillNamesAsync([dto]);
+            if (layoutChange != null)
+                await ApplyLayoutAsync(locker, layoutChange);
+            var dto = await DetailAsync(locker);
             dto.ImageUrls = images;
             var response = Success(dto, "Cập nhật Locker thành công!");
-            await Audit.LogAsync(new AuditEntry("Locker", "Update", "Locker", locker.Id.ToString(), locker.Code));
+            await Audit.LogAsync(new AuditEntry("Locker", "Update", "Locker", locker.Id.ToString(), locker.Code)
+            {
+                ChangedFields = layoutChange == null ? null : ["boxLayout"]
+            });
+            if (layoutChange != null)
+                await Audit.LogAsync(new AuditEntry("Locker", "BoxLayout", "Locker", locker.Id.ToString(), locker.Code)
+                {
+                    Details = new
+                    {
+                        added = layoutChange.Added.Select(x => new { boxNumber = x.Number, x.Size }),
+                        removed = layoutChange.Removed.Select(x => new { x.Id, boxNumber = x.SlotNumber, x.Size }),
+                        resized = layoutChange.Resized.Select(x => new { x.Box.Id, boxNumber = x.Box.SlotNumber, from = x.From, to = x.Box.Size }),
+                        totalBoxes = locker.TotalBoxes
+                    }
+                });
             await Writes.RecordAsync(command.OperationId, CurrentUser.Id!.Value, "Locker", "Update", command.Id.ToString(), command, response);
             await uow.CompleteAsync(); return response;
         }
@@ -346,6 +393,252 @@ namespace WashGo.Application.Features.LockerApplication.Services
             await Audit.LogAsync(new AuditEntry("Locker", "BoxStatus", "LockerBox", box.Id.ToString(), locker.Code) { Details = new { command.NewStatus } });
             await Writes.RecordAsync(command.OperationId, CurrentUser.Id!.Value, "Locker", "BoxStatus", command.BoxId.ToString(), command, response);
             await uow.CompleteAsync(); return response;
+        }
+
+        // ------------------------------------------------------------------ box layout (Admin reconfigures sizes/counts)
+
+        private static readonly WashOrderStatus[] DepositBoxHolders =
+            [WashOrderStatus.Pending, WashOrderStatus.Deposited, WashOrderStatus.MerchantAssigned, WashOrderStatus.CollectionShipperAssigned];
+        private static readonly WashOrderStatus[] ReturnBoxHolders =
+            [WashOrderStatus.ReadyToReturn, WashOrderStatus.ReturnShipperAssigned, WashOrderStatus.ReturningFromStorage];
+
+        private sealed class LayoutChange
+        {
+            public List<LockerBox> Removed { get; } = [];
+            public List<(LockerBox Box, LockerBoxSize From, LockerBoxSize To)> Resized { get; } = [];
+            public List<(int Number, LockerBoxSize Size)> Added { get; } = [];
+        }
+
+        /// <summary>Id, number and size of the active boxes. Box states are not part of it, so reservations never invalidate it.</summary>
+        private static string LayoutVersion(Locker locker) => AdministrativeWriteGuard.Version(
+            locker.Boxes.Where(b => !b.IsDeleted).OrderBy(b => b.SlotNumber).ThenBy(b => b.Id)
+                .Select(b => new { b.Id, b.SlotNumber, b.Size }).ToList());
+
+        /// <summary>
+        /// Active boxes that must not be removed or resized, with the reason: holding goods, reserved, or still held by an
+        /// order/flow (deposit box until collection, return box from return assignment until pickup, goods of a cancelled order).
+        /// </summary>
+        private async Task<Dictionary<Guid, string>> BlockedBoxesAsync(Locker locker)
+        {
+            var active = locker.Boxes.Where(b => !b.IsDeleted).ToList();
+            var ids = active.Select(b => b.Id).ToList();
+            var blocked = new Dictionary<Guid, string>();
+            foreach (var box in active)
+            {
+                if (box.Status == LockerBoxStatus.Occupied) blocked[box.Id] = "Ô đang có đồ.";
+                else if (box.Status == LockerBoxStatus.Reserved) blocked[box.Id] = "Ô đang được giữ chỗ cho đơn hàng.";
+            }
+            if (ids.Count == 0)
+                return blocked;
+            var orders = await AsyncExecuter.ToListAsync((await _orderRepo.GetQueryableAsync())
+                .Where(o => !o.IsDeleted && (ids.Contains(o.BoxId) || (o.ReturnBoxId.HasValue && ids.Contains(o.ReturnBoxId.Value))))
+                .Where(o => DepositBoxHolders.Contains(o.Status) || ReturnBoxHolders.Contains(o.Status) ||
+                            (o.Status == WashOrderStatus.Cancelled &&
+                             (o.CancelledGoodsStatus == CancelledGoodsStatus.AtDepositLocker || o.CancelledGoodsStatus == CancelledGoodsStatus.AtReturnLocker)))
+                .Select(o => new { o.BoxId, o.ReturnBoxId, o.Status, o.CancelledGoodsStatus, o.OrderCode }));
+            foreach (var o in orders)
+            {
+                Guid? held = o.Status == WashOrderStatus.Cancelled
+                    ? (o.CancelledGoodsStatus == CancelledGoodsStatus.AtDepositLocker ? o.BoxId : o.ReturnBoxId)
+                    : DepositBoxHolders.Contains(o.Status) ? o.BoxId
+                    : o.ReturnBoxId ?? (o.Status == WashOrderStatus.ReadyToReturn ? o.BoxId : null);
+                if (held.HasValue && ids.Contains(held.Value) && !blocked.ContainsKey(held.Value))
+                    blocked[held.Value] = $"Ô đang gắn với đơn {o.OrderCode}.";
+            }
+            return blocked;
+        }
+
+        /// <summary>Every slot number ever used by the locker, including removed (soft-deleted) boxes: numbers are never reused.</summary>
+        private async Task<HashSet<int>> UsedNumbersAsync(Guid lockerId)
+        {
+            using (DataFilter.Disable<Volo.Abp.ISoftDelete>())
+            {
+                return (await AsyncExecuter.ToListAsync((await _boxRepo.GetQueryableAsync())
+                    .Where(b => b.LockerId == lockerId).Select(b => b.SlotNumber))).ToHashSet();
+            }
+        }
+
+        private static BaseResponse<T> Blocked<T>(List<(LockerBox Box, string Action, string Reason)> rows) => new()
+        {
+            Succeeded = false,
+            StatusCode = HttpStatusCode.Conflict,
+            Message = "Không thể gỡ hoặc đổi kích thước ô đang dùng: " +
+                      string.Join("; ", rows.Select(x => $"ô {x.Box.SlotNumber} ({x.Reason.TrimEnd('.')})")) + ".",
+            Errors = new Dictionary<string, string[]> { ["boxLayout"] = rows.Select(x => $"Ô {x.Box.SlotNumber}: {x.Reason}").ToArray() },
+            Meta = new
+            {
+                code = "BoxLayoutBlocked",
+                fields = new[] { "boxLayout" },
+                boxes = rows.Select(x => new { id = x.Box.Id, boxNumber = x.Box.BoxNumber, size = x.Box.Size, status = x.Box.Status, action = x.Action, reason = x.Reason })
+            }
+        };
+
+        /// <summary>
+        /// Validates the desired layout against the current boxes (field errors per item) and the boxes it would remove or
+        /// resize (409 BoxLayoutBlocked naming each box). Existing boxes keep their Id and number; new boxes get unused numbers.
+        /// </summary>
+        private async Task<(BaseResponse<LockerResultDto>? Error, LayoutChange? Change)> PrepareLayoutAsync(Locker locker, List<LockerBoxLayoutItemDto> layout)
+        {
+            if (layout.Count is 0 or > MaxBoxes)
+                return (Invalid("boxLayout", $"Locker phải có từ 1 đến {MaxBoxes} ô."), null);
+            var active = locker.Boxes.Where(b => !b.IsDeleted).ToDictionary(b => b.Id);
+            var used = await UsedNumbersAsync(locker.Id);
+            var errors = new Dictionary<string, string[]>();
+            void Add(string key, string message) => errors[key] = [message];
+            var seenIds = new HashSet<Guid>();
+            var newNumbers = new HashSet<int>();
+            var change = new LayoutChange();
+            var pendingNew = new List<(int Index, int? Number, LockerBoxSize Size)>();
+            for (var i = 0; i < layout.Count; i++)
+            {
+                var item = layout[i];
+                if (item == null) { Add($"boxLayout[{i}]", "Ô không hợp lệ."); continue; }
+                if (!Enum.IsDefined(item.Size))
+                    Add($"boxLayout[{i}].size", "Kích thước ô phải là 1 (Nhỏ), 2 (Tiêu chuẩn) hoặc 3 (Lớn).");
+                if (item.Id.HasValue)
+                {
+                    if (!active.TryGetValue(item.Id.Value, out var box))
+                    {
+                        Add($"boxLayout[{i}].id", "Ô không thuộc locker này hoặc đã bị gỡ.");
+                        continue;
+                    }
+                    if (!seenIds.Add(box.Id))
+                    {
+                        Add($"boxLayout[{i}].id", "Ô bị lặp trong danh sách.");
+                        continue;
+                    }
+                    if (!string.IsNullOrWhiteSpace(item.BoxNumber) && item.BoxNumber.Trim() != box.SlotNumber.ToString())
+                        Add($"boxLayout[{i}].boxNumber", $"Không thể đổi số của ô hiện có (ô {box.SlotNumber}).");
+                    if (Enum.IsDefined(item.Size) && item.Size != box.Size)
+                        change.Resized.Add((box, box.Size, item.Size));
+                }
+                else
+                {
+                    int? number = null;
+                    if (!string.IsNullOrWhiteSpace(item.BoxNumber))
+                    {
+                        if (!int.TryParse(item.BoxNumber.Trim(), out var n) || n <= 0)
+                            Add($"boxLayout[{i}].boxNumber", "Số ô phải là số nguyên dương.");
+                        else if (used.Contains(n))
+                            Add($"boxLayout[{i}].boxNumber", $"Số ô {n} đã được dùng ở locker này; ô mới phải dùng số chưa từng dùng.");
+                        else if (!newNumbers.Add(n))
+                            Add($"boxLayout[{i}].boxNumber", $"Số ô {n} bị lặp trong danh sách.");
+                        else
+                            number = n;
+                    }
+                    pendingNew.Add((i, number, item.Size));
+                }
+            }
+            if (errors.Count > 0)
+                return (Invalid(errors), null);
+
+            var next = Math.Max(used.Count == 0 ? 0 : used.Max(), newNumbers.Count == 0 ? 0 : newNumbers.Max());
+            foreach (var (_, number, size) in pendingNew)
+                change.Added.Add((number ?? ++next, size));
+            change.Removed.AddRange(active.Values.Where(b => !seenIds.Contains(b.Id)).OrderBy(b => b.SlotNumber));
+
+            var blocked = await BlockedBoxesAsync(locker);
+            var rows = change.Removed.Where(b => blocked.ContainsKey(b.Id)).Select(b => (b, "Remove", blocked[b.Id]))
+                .Concat(change.Resized.Where(x => blocked.ContainsKey(x.Box.Id)).Select(x => (x.Box, "Resize", blocked[x.Box.Id])))
+                .OrderBy(x => x.Item1.SlotNumber).ToList();
+            if (rows.Count > 0)
+                return (Blocked<LockerResultDto>(rows), null);
+            return (null, change);
+        }
+
+        private async Task ApplyLayoutAsync(Locker locker, LayoutChange change)
+        {
+            var now = DateTimeOffset.UtcNow.ToUnixTimeSeconds();
+            var by = CurrentUser.Id?.ToString();
+            foreach (var box in change.Removed)
+            {
+                box.IsDeleted = true;
+                box.DeletedOn = now;
+                box.DeletedBy = by;
+            }
+            foreach (var (box, _, to) in change.Resized)
+                box.Size = to;
+            foreach (var (number, size) in change.Added)
+                locker.Boxes.Add(new LockerBox(GuidGenerator.Create())
+                {
+                    LockerId = locker.Id,
+                    SlotNumber = number,
+                    Size = size,
+                    Status = LockerBoxStatus.Available
+                });
+            var active = locker.Boxes.Where(b => !b.IsDeleted).ToList();
+            locker.TotalBoxes = active.Count;
+            locker.AvailableBoxes = active.Count(b => b.Status == LockerBoxStatus.Available);
+            await _lockerRepo.UpdateAsync(locker, autoSave: true);
+        }
+
+        // Admin: concrete plan from per-size counts. Read-only; PUT /locker re-checks everything under the locker lock.
+        public async Task<BaseResponse<LockerBoxLayoutPlanDto>> PlanBoxLayoutAsync(Guid id, PlanLockerBoxLayoutCommand command)
+        {
+            var locker = await _lockerRepo.GetWithBoxesAsync(id);
+            if (locker == null)
+                return NotFound<LockerBoxLayoutPlanDto>("Không tìm thấy tủ Locker!");
+            var groups = command?.Groups ?? [];
+            var errors = new Dictionary<string, string[]>();
+            for (var i = 0; i < groups.Count; i++)
+            {
+                if (!Enum.IsDefined(groups[i].Size)) errors[$"groups[{i}].size"] = ["Kích thước ô phải là 1 (Nhỏ), 2 (Tiêu chuẩn) hoặc 3 (Lớn)."];
+                else if (groups.Take(i).Any(g => g.Size == groups[i].Size)) errors[$"groups[{i}].size"] = ["Mỗi kích thước chỉ khai báo một lần."];
+                if (groups[i].Count is < 0 or > MaxBoxes) errors[$"groups[{i}].count"] = [$"Số lượng phải từ 0 đến {MaxBoxes}."];
+            }
+            var total = groups.Sum(g => Math.Max(0, g.Count));
+            if (errors.Count == 0 && total is 0 or > MaxBoxes)
+                errors["groups"] = [$"Tổng số ô phải từ 1 đến {MaxBoxes}."];
+            if (errors.Count > 0)
+                return new BaseResponse<LockerBoxLayoutPlanDto>
+                {
+                    Succeeded = false, StatusCode = HttpStatusCode.BadRequest, Message = errors.First().Value[0],
+                    Errors = errors, Meta = new { code = "ValidationFailed", fields = errors.Keys.ToArray() }
+                };
+
+            var blocked = await BlockedBoxesAsync(locker);
+            var used = await UsedNumbersAsync(locker.Id);
+            var next = used.Count == 0 ? 0 : used.Max();
+            var active = locker.Boxes.Where(b => !b.IsDeleted).ToList();
+            var kept = new List<LockerBox>();
+            var removed = new List<LockerBox>();
+            var added = new List<(int Number, LockerBoxSize Size)>();
+            var shortages = new List<(LockerBox Box, string Action, string Reason)>();
+            // Omitted sizes mean 0 boxes of that size. Removal takes free, unreferenced boxes, highest number first.
+            foreach (var size in new[] { LockerBoxSize.Small, LockerBoxSize.Standard, LockerBoxSize.Large })
+            {
+                var want = groups.FirstOrDefault(g => g.Size == size)?.Count ?? 0;
+                var current = active.Where(b => b.Size == size).OrderBy(b => b.SlotNumber).ToList();
+                if (want >= current.Count)
+                {
+                    kept.AddRange(current);
+                    for (var k = current.Count; k < want; k++)
+                        added.Add((++next, size));
+                    continue;
+                }
+                var removable = current.Where(b => !blocked.ContainsKey(b.Id)).OrderByDescending(b => b.SlotNumber)
+                    .Take(current.Count - want).ToList();
+                if (removable.Count < current.Count - want)
+                    shortages.AddRange(current.Where(b => blocked.ContainsKey(b.Id)).Select(b => (b, "Remove", blocked[b.Id])));
+                removed.AddRange(removable);
+                kept.AddRange(current.Except(removable));
+            }
+            if (shortages.Count > 0)
+                return Blocked<LockerBoxLayoutPlanDto>(shortages.OrderBy(x => x.Box.SlotNumber).ToList());
+
+            LockerBoxResultDto BoxResult(LockerBox b) => ObjectMapper.Map<LockerBox, LockerBoxResultDto>(b);
+            var layout = kept.Select(b => new LockerBoxLayoutItemDto { Id = b.Id, BoxNumber = b.BoxNumber, Size = b.Size })
+                .Concat(added.Select(a => new LockerBoxLayoutItemDto { BoxNumber = a.Number.ToString(), Size = a.Size }))
+                .OrderBy(x => int.Parse(x.BoxNumber!)).ToList();
+            return Success(new LockerBoxLayoutPlanDto
+            {
+                BoxLayoutVersion = LayoutVersion(locker),
+                TotalBoxes = layout.Count,
+                BoxLayout = layout,
+                KeptCount = kept.Count,
+                Removed = removed.OrderBy(b => b.SlotNumber).Select(BoxResult).ToList(),
+                Added = added.Select(a => new LockerBoxResultDto { LockerId = locker.Id, BoxNumber = a.Number.ToString(), Size = a.Size, Status = LockerBoxStatus.Available, CanEdit = true }).ToList()
+            }, removed.Count == 0 && added.Count == 0 ? "Cấu hình ô không thay đổi." : null);
         }
 
         /// <summary>One field error: message, errors[field] and meta.code (ValidationFailed unless given).</summary>

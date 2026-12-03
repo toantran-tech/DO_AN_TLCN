@@ -15,8 +15,12 @@ namespace WashGo.Application.Features.LockerApplication.Mappings
                 .Map(dest => dest.Boxes, src => src.Boxes ?? new List<LockerBox>())
                 .Ignore(dest => dest.Merchants)
                 .Ignore(dest => dest.ServiceAreaName)
-                .Ignore(dest => dest.ImageUrls);
-            config.NewConfig<LockerBox, LockerBoxResultDto>();
+                .Ignore(dest => dest.ImageUrls)
+                .Ignore(dest => dest.BoxLayoutVersion)
+                .Ignore(dest => dest.CanEditBoxLayout);
+            config.NewConfig<LockerBox, LockerBoxResultDto>()
+                .Ignore(dest => dest.CanEdit)
+                .Ignore(dest => dest.EditBlockedReason);
         }
     }
 }
