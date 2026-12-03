@@ -22,6 +22,8 @@ namespace WashGo.Application.Contracts.Features.LockerContracts.Services
         Task<BaseResponse<LockerResultDto>> CreateAsync(CreateLockerCommand command);
         Task<BaseResponse<LockerResultDto>> UpdateAsync(UpdateLockerCommand command);
         Task<BaseResponse<bool>> UpdateBoxStatusAsync(UpdateLockerBoxStatusCommand command);
+        /// <summary>Kế hoạch thêm/gỡ ô cụ thể từ số lượng theo nhóm kích thước (không ghi dữ liệu).</summary>
+        Task<BaseResponse<LockerBoxLayoutPlanDto>> PlanBoxLayoutAsync(Guid id, PlanLockerBoxLayoutCommand command);
         Task<BaseResponse<bool>> DeleteAsync(Guid id, string? expectedVersion = null, Guid? operationId = null);
         Task<BaseResponse<LockerResultDto>> SetStatusAsync(Guid id, SetLockerStatusCommand command);
         Task<BaseResponse<AdministrativeBatchResultDto>> BatchAsync(AdministrativeBatchCommand command);
