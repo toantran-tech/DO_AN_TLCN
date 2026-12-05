@@ -48,8 +48,16 @@ public class CustomerReviewAppService(IRepository<OrderRating, Guid> ratings,
                 var key = SafeImageKey(row, index);
                 if (key != null && await objects.ExistsAsync(key)) images.Add($"/customer/reviews/{row.PublicId}/images/{index}");
             }
+            var videos = new List<string>();
+            var videoCount = Math.Min(row.PublicVideoUrls.Count, UploadStorage.MaxVideosPerSubmission);
+            for (var index = 0; index < videoCount; index++)
+            {
+                var key = SafeVideoKey(row.CustomerId, row.VideoUrls, row.PublicVideoUrls, index);
+                if (key != null && await objects.IsVideoAvailableAsync(key))
+                    videos.Add($"/customer/reviews/{row.PublicId}/videos/{index}");
+            }
             result.Items.Add(new CustomerReviewDto { Id = row.PublicId!.Value, OverallStars = row.OverallStars,
-                Comment = row.Comment, PublishedAt = row.GuestApprovedAt ?? row.PublicApprovedAt!.Value, ImageUrls = images });
+                Comment = row.Comment, PublishedAt = row.GuestApprovedAt ?? row.PublicApprovedAt!.Value, ImageUrls = images, VideoUrls = videos });
         }
         await uow.CompleteAsync();
         return Success(result);
@@ -94,6 +102,54 @@ public class CustomerReviewAppService(IRepository<OrderRating, Guid> ratings,
         var match = ImagePath.Match(rating.ImageUrls[index]);
         if (!match.Success || match.Groups["owner"].Value != rating.CustomerId.ToString("N")) return null;
         return match.Groups["owner"].Value + "/" + match.Groups["file"].Value;
+    }
+
+    public async Task<BaseResponse<CustomerReviewVideoDto>> GetVideoAsync(Guid publicId, int index, CancellationToken cancellationToken)
+    {
+        const string missing = "Không tìm thấy video đã phát hành.";
+        if (index < 0 || index >= UploadStorage.MaxVideosPerSubmission)
+            return NotFound<CustomerReviewVideoDto>(missing);
+        var key = await ReleasedVideoKeyAsync(publicId, index, cancellationToken);
+        if (key == null) return NotFound<CustomerReviewVideoDto>(missing);
+
+        FileStream? buffer = null;
+        try
+        {
+            buffer = UploadBuffer.OpenTemporaryFile();
+            if (!await objects.CopyUploadToAsync(key, buffer, UploadStorage.MaxVideoBytes, cancellationToken))
+                return NotFound<CustomerReviewVideoDto>(missing);
+            buffer.Position = 0;
+            var contentType = await VideoUploadAppService.ReadContentTypeAsync(buffer, Path.GetExtension(key), cancellationToken);
+            if (contentType == null || key != await ReleasedVideoKeyAsync(publicId, index, cancellationToken))
+                return NotFound<CustomerReviewVideoDto>(missing);
+            buffer.Position = 0;
+
+            var result = Success(new CustomerReviewVideoDto(buffer, contentType));
+            buffer = null; // The HTTP stream result owns successful downloads.
+            return result;
+        }
+        catch (IOException ex) when (ex is not StorageUnavailableException)
+        {
+            return NotFound<CustomerReviewVideoDto>(missing);
+        }
+        finally
+        {
+            if (buffer != null) await buffer.DisposeAsync();
+        }
+    }
+
+    private async Task<string?> ReleasedVideoKeyAsync(Guid publicId, int index, CancellationToken cancellationToken)
+    {
+        var row = await AsyncExecuter.FirstOrDefaultAsync((await ReleasedAsync()).Where(x => x.PublicId == publicId)
+            .Select(x => new { x.CustomerId, x.VideoUrls, x.PublicVideoUrls }), cancellationToken);
+        return row == null ? null : SafeVideoKey(row.CustomerId, row.VideoUrls, row.PublicVideoUrls, index);
+    }
+
+    private static string? SafeVideoKey(Guid ownerId, List<string> current, List<string> approved, int index)
+    {
+        if (index >= approved.Count) return null;
+        var url = approved[index];
+        return current.Contains(url) ? UploadStorage.OwnedVideoKey(url, ownerId) : null;
     }
 
 }

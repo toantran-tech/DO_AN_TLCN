@@ -21,6 +21,7 @@ namespace WashGo.EntityFrameworkCore.BuilderConfiguration
             builder.Property(x => x.MerchantName).HasMaxLength(200);
             builder.Property(x => x.Comment).HasMaxLength(1000);
             builder.Property(x => x.HiddenReason).HasMaxLength(500);
+            builder.Property(x => x.PublicVideoUrls).HasDefaultValueSql("ARRAY[]::text[]");
             // One rating per order; also guards against concurrent double submits.
             builder.HasIndex(x => x.OrderId).IsUnique();
             builder.HasIndex(x => new { x.MerchantId, x.IsHidden });

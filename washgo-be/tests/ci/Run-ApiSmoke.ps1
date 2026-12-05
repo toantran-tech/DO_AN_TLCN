@@ -10,6 +10,7 @@ New-Item -ItemType Directory -Path $results -Force | Out-Null
 $compose = @('compose','--env-file',(Join-Path $PSScriptRoot 'ci.env'),'-p',$ProjectName,'-f',$composeFile)
 $oldPort = $env:WASHGO_CI_PORT
 $oldImage = $env:WASHGO_CI_IMAGE
+$oldProjectDataOnBuild = $env:EnableProjectDataOnBuild
 $env:WASHGO_CI_PORT = "$Port"
 $env:WASHGO_CI_IMAGE = "${ProjectName}:latest"
 $baseUrl = "http://127.0.0.1:$Port"
@@ -17,6 +18,9 @@ $succeeded = $false
 'RUNNING' | Set-Content (Join-Path $results 'api-result.txt')
 
 try {
+    # VS Code can enable C# Dev Kit's language-service cache writer in its terminal.
+    # The smoke projects use the .NET 8 SDK and only need the ordinary build.
+    if ($oldProjectDataOnBuild -eq 'true') { $env:EnableProjectDataOnBuild = 'false' }
     & dotnet run --project (Join-Path $PSScriptRoot '../smoke/Privacy/Privacy.csproj') --configuration Release
     if ($LASTEXITCODE -ne 0) { throw 'Privacy and public audit code regression failed.' }
     & dotnet run --project (Join-Path $PSScriptRoot '../smoke/Payments/Payments.csproj') --configuration Release
@@ -99,6 +103,7 @@ try {
     $succeeded = $true
 }
 finally {
+    $env:EnableProjectDataOnBuild = $oldProjectDataOnBuild
     & docker @compose logs --no-color *> (Join-Path $results 'containers.log')
     & docker @compose down --volumes --remove-orphans
     $cleanupExit = $LASTEXITCODE

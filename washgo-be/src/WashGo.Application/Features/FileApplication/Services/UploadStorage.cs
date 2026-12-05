@@ -53,15 +53,22 @@ namespace WashGo.Application.Features.FileApplication.Services
             var normalized = (urls ?? []).Where(x => !string.IsNullOrWhiteSpace(x)).Select(x => x.Trim()).Distinct().ToList();
             if (normalized.Count > MaxVideosPerSubmission)
                 return ($"Tối đa {MaxVideosPerSubmission} video.", normalized);
-            var owner = ownerId.ToString("N");
             foreach (var url in normalized)
             {
-                var match = VideoUrlPattern.Match(url);
-                if (!match.Success || match.Groups["owner"].Value != owner ||
-                    !await storage.ExistsAsync(owner + "/" + match.Groups["file"].Value))
+                var key = OwnedVideoKey(url, ownerId);
+                if (key == null || !await storage.ExistsAsync(key))
                     return ("Video đính kèm không hợp lệ; vui lòng upload lại.", normalized);
             }
             return (null, normalized);
+        }
+
+        internal static string? OwnedVideoKey(string? url, Guid ownerId)
+        {
+            if (url == null) return null;
+            var match = VideoUrlPattern.Match(url);
+            var owner = ownerId.ToString("N");
+            return match.Success && match.Length == url.Length && match.Groups["owner"].Value == owner
+                ? owner + "/" + match.Groups["file"].Value : null;
         }
     }
 }

@@ -155,7 +155,7 @@ VALUES (gen_random_uuid(),'$($users.Merchant)',10,'Cancelled order','Order cance
     $beforeAggregate=Sql "SELECT public_rating_sum||':'||public_rating_count FROM washgo.merchants WHERE user_id='$($users.Merchant)';"
     $op=[Guid]::NewGuid().ToString(); $body=@{expectedVersion=$view.version;operationId=$op;reason='Reviewed original text and media'}
     $published=(Call-Api Post "/rating/$id/publish" $body $admin).data
-    if(!$published.contentReleased -or $published.canPublish -or $published.contentApprovedBy -ne "$($users.Admin)" -or
+    if(!$published.contentReleased -or $published.canPublish -or $published.canRefreshPublicVideos -or $published.contentApprovedBy -ne "$($users.Admin)" -or
         $published.moderatedAt -or $published.version -eq $view.version) { throw 'Publish incorrectly changed visibility metadata or version.' }
     $replay=(Call-Api Post "/rating/$id/publish" $body $admin).data
     if($replay.contentApprovedAt -ne $published.contentApprovedAt -or $replay.version -ne $published.version) { throw 'Replay changed approval.' }

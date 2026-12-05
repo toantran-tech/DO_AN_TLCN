@@ -8,4 +8,5 @@ public interface ICustomerReviewAppService : IApplicationService
     Task<BaseResponse<CustomerReviewPageDto>> GetAsync(int page, int take, int? stars);
     Task<BaseResponse<CustomerReviewSummaryDto>> SummaryAsync();
     Task<BaseResponse<PrivateDocumentDownloadDto>> GetImageAsync(Guid publicId, int index);
+    Task<BaseResponse<CustomerReviewVideoDto>> GetVideoAsync(Guid publicId, int index, CancellationToken cancellationToken);
 }
