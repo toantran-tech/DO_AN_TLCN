@@ -50,6 +50,8 @@ namespace WashGo.Application.Contracts.Features.FinanceContracts.Results
     {
         public Guid? MerchantId { get; set; }
         public string MerchantName { get; set; } = string.Empty;
+        /// <summary>Ảnh cửa hàng hiện hành đã lưu sau duyệt, theo thứ tự hiển thị.</summary>
+        public List<string> ImageUrls { get; set; } = [];
         public decimal Revenue { get; set; }
         public int PaidOrderCount { get; set; }
     }
@@ -59,6 +61,8 @@ namespace WashGo.Application.Contracts.Features.FinanceContracts.Results
     {
         public Guid ServiceId { get; set; }
         public string ServiceName { get; set; } = string.Empty;
+        /// <summary>Ảnh danh mục hiện hành của dịch vụ. Tên dịch vụ vẫn lấy từ dòng đơn.</summary>
+        public List<string> ImageUrls { get; set; } = [];
         public decimal Amount { get; set; }
         public int Quantity { get; set; }
     }

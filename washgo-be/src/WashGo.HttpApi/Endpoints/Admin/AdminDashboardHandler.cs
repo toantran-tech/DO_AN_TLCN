@@ -32,7 +32,7 @@ namespace WashGo.HttpApi.Endpoints.Admin
             group.MapGet("/lookups/merchants", async ([AsParameters] AdminLookupQuery query, IAdminDashboardAppService svc) =>
                     (await svc.LookupMerchantsAsync(query)).CustomResult())
                 .WithName("Lookup Merchant")
-                .WithSummary("Danh sách gọn cho dropdown: id, tên, trạng thái; keyword theo tên, status (MerchantStatus), page, take ≤ 50, sắp theo tên.")
+                .WithSummary("Danh sách Merchant gồm id, tên, trạng thái, imageUrls (ảnh cửa hàng hiện hành, [] khi thiếu ảnh); keyword theo tên, status (MerchantStatus), page, take ≤ 50, sắp theo tên.")
                 .WithOpenApi();
 
             group.MapGet("/lookups/lockers", async ([AsParameters] AdminLookupQuery query, IAdminDashboardAppService svc) =>
