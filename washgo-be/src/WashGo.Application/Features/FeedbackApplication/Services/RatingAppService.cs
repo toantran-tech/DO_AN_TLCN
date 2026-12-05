@@ -327,7 +327,26 @@ namespace WashGo.Application.Features.FeedbackApplication.Services
             BaseResponse<RatingResultDto> response;
             // Publishing is one decision for every audience: Customer and guest milestones are set together.
             var publish = command.PublishForCustomers || command.PublishForGuests;
-            if (rating.ContentApprovedAt.HasValue && (!publish || rating.PublicApprovedAt.HasValue && rating.GuestApprovedAt.HasValue))
+            var approvalNeeded = !rating.ContentApprovedAt.HasValue ||
+                publish && (!rating.PublicApprovedAt.HasValue || !rating.GuestApprovedAt.HasValue);
+            var publicVideos = rating.PublicVideoUrls;
+            if (publish)
+            {
+                var candidates = PublicVideoCandidates(rating);
+                if (!candidates.SequenceEqual(publicVideos))
+                {
+                    var storage = LazyServiceProvider.LazyGetRequiredService<ObjectStorage>();
+                    publicVideos = [];
+                    foreach (var url in candidates)
+                    {
+                        var key = UploadStorage.OwnedVideoKey(url, rating.CustomerId)!;
+                        if (await storage.IsVideoAvailableAsync(key))
+                            publicVideos.Add(url);
+                    }
+                }
+            }
+            var videosChanged = !rating.PublicVideoUrls.SequenceEqual(publicVideos);
+            if (!approvalNeeded && !videosChanged)
                 response = AdministrativeBatchExecutor.Unchanged(Success(await AdminDtoAsync(rating), "Nội dung đã được duyệt."));
             else
             {
@@ -341,11 +360,16 @@ namespace WashGo.Application.Features.FeedbackApplication.Services
                     rating.PublicApprovedBy ??= CurrentUser.Id;
                     rating.GuestApprovedAt ??= new DateTime(now.Ticks - now.Ticks % 10, DateTimeKind.Utc);
                     rating.GuestApprovedBy ??= CurrentUser.Id;
+                    rating.PublicVideoUrls = publicVideos;
                 }
                 await _ratingRepo.UpdateAsync(rating, autoSave: true);
+                List<string> changedFields = !approvalNeeded ? [] : publish
+                    ? ["guestApprovedAt", "guestApprovedBy", "publicApprovedAt", "publicApprovedBy", "publicId", "contentApprovedAt", "contentApprovedBy"]
+                    : ["contentApprovedAt", "contentApprovedBy"];
+                if (videosChanged) changedFields.Add("publicVideoUrls");
                 await Audit.LogAsync(new AuditEntry("Rating", "Publish", "OrderRating", rating.Id.ToString(), rating.OrderCode)
                 {
-                    Reason = reason, ChangedFields = publish ? ["guestApprovedAt", "guestApprovedBy", "publicApprovedAt", "publicApprovedBy", "publicId", "contentApprovedAt", "contentApprovedBy"] : ["contentApprovedAt", "contentApprovedBy"],
+                    Reason = reason, ChangedFields = changedFields,
                     Details = new { operationId = command.OperationId, command.PublishForCustomers, command.PublishForGuests }
                 });
                 response = Success(await AdminDtoAsync(rating), publish ? "Đã duyệt và công khai đánh giá cho Merchant, Customer và khách chưa đăng nhập." : "Đã duyệt nội dung đánh giá cho Merchant.");
@@ -401,9 +425,18 @@ namespace WashGo.Application.Features.FeedbackApplication.Services
             await _merchantRepo.UpdateAsync(merchant, autoSave: true);
         }
 
-        private static string Version(OrderRating x) => x.GuestApprovedAt.HasValue
-            ? AdministrativeWriteGuard.Version(new { x.Id, x.IsHidden, x.HiddenReason, x.ModeratedAt, x.ContentApprovedAt, x.ContentApprovedBy, x.PublicApprovedAt, x.PublicApprovedBy, x.PublicId, x.GuestApprovedAt, x.GuestApprovedBy })
-            : AdministrativeWriteGuard.Version(new { x.Id, x.IsHidden, x.HiddenReason, x.ModeratedAt, x.ContentApprovedAt, x.ContentApprovedBy, x.PublicApprovedAt, x.PublicApprovedBy, x.PublicId });
+        private static List<string> PublicVideoCandidates(OrderRating rating) => rating.VideoUrls
+            .Where(url => UploadStorage.OwnedVideoKey(url, rating.CustomerId) != null)
+            .Distinct(StringComparer.Ordinal).Take(UploadStorage.MaxVideosPerSubmission).ToList();
+
+        private static string Version(OrderRating x)
+        {
+            var approvalVersion = x.GuestApprovedAt.HasValue
+                ? AdministrativeWriteGuard.Version(new { x.Id, x.IsHidden, x.HiddenReason, x.ModeratedAt, x.ContentApprovedAt, x.ContentApprovedBy, x.PublicApprovedAt, x.PublicApprovedBy, x.PublicId, x.GuestApprovedAt, x.GuestApprovedBy })
+                : AdministrativeWriteGuard.Version(new { x.Id, x.IsHidden, x.HiddenReason, x.ModeratedAt, x.ContentApprovedAt, x.ContentApprovedBy, x.PublicApprovedAt, x.PublicApprovedBy, x.PublicId });
+            return x.VideoUrls.Count == 0 && x.PublicVideoUrls.Count == 0 ? approvalVersion
+                : AdministrativeWriteGuard.Version(new { approvalVersion, x.VideoUrls, x.PublicVideoUrls });
+        }
 
         private static CustomerRatingDto ToCustomerDto(OrderRating x) => new()
         {
@@ -441,6 +474,8 @@ namespace WashGo.Application.Features.FeedbackApplication.Services
             CanPublishForCustomers = !x.IsHidden && x.PublicApprovedAt == null,
             PublicApprovedAt = x.PublicApprovedAt,
             CanPublishForGuests = !x.IsHidden && x.GuestApprovedAt == null,
+            CanRefreshPublicVideos = !x.IsHidden && x.PublicApprovedAt.HasValue &&
+                !PublicVideoCandidates(x).SequenceEqual(x.PublicVideoUrls),
             GuestApprovedAt = x.GuestApprovedAt,
             PublishReasonCode = x.IsHidden ? "HiddenRating" : x.ContentApprovedAt != null ? "AlreadyPublished" : null,
             ContentApprovedAt = x.ContentApprovedAt,

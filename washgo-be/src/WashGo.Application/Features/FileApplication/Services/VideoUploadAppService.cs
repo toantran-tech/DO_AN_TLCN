@@ -52,6 +52,14 @@ namespace WashGo.Application.Features.FileApplication.Services
             }
         }
 
+        internal static async Task<string?> ReadContentTypeAsync(Stream content, string extension, CancellationToken cancellationToken)
+        {
+            var header = new byte[12];
+            var read = await content.ReadAtLeastAsync(header, header.Length, throwOnEndOfStream: false, cancellationToken);
+            var (detected, contentType) = DetectVideo(header.AsSpan(0, read));
+            return extension == "." + detected ? contentType : null;
+        }
+
         private static (string? Extension, string? ContentType) DetectVideo(ReadOnlySpan<byte> h)
         {
             // ISO base media (MP4/MOV): box size, then "ftyp" and the major brand.

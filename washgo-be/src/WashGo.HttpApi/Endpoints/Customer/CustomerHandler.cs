@@ -43,6 +43,15 @@ public class CustomerHandler : IEndpointBase
         }).AllowAnonymous().RequireRateLimiting("public-catalog").WithName("Customer xem ảnh feedback đã phát hành")
             .WithSummary("URL ảnh ẩn danh, không lộ owner/upload path. Không bắt buộc JWT; khách vãng lai chỉ đọc ảnh của review được publishForGuests, kiểm tra lại trạng thái duyệt/Hide mỗi request; index từ 0, không redirect sang URL gốc.").WithOpenApi();
 
+        group.MapGet("/reviews/{publicId:guid}/videos/{index:int}", async (Guid publicId, int index, HttpContext context, ICustomerReviewAppService reviews) =>
+        {
+            context.Response.Headers.CacheControl = "no-store";
+            context.Response.Headers["X-Content-Type-Options"] = "nosniff";
+            var result = await reviews.GetVideoAsync(publicId, index, context.RequestAborted);
+            return result.Succeeded && result.Data != null ? Results.Stream(result.Data.Content, result.Data.ContentType) : result.CustomResult();
+        }).AllowAnonymous().RequireRateLimiting("public-catalog").WithName("Customer xem video feedback đã phát hành")
+            .WithSummary("Video đã duyệt theo publicId/index, tối đa 50 MiB. Kiểm tra phát hành ở mỗi request; trả 404 nếu video không khả dụng.").WithOpenApi();
+
         group.MapGet("/me", async (ICustomerAppService service) =>
             (await service.GetMyProfileAsync()).CustomResult())
             .WithName("Xem hồ sơ Customer của tôi")

@@ -783,6 +783,13 @@ namespace WashGo.EntityFrameworkCore.Migrations
                         .HasColumnType("uuid")
                         .HasColumnName("public_id");
 
+                    b.Property<List<string>>("PublicVideoUrls")
+                        .IsRequired()
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("text[]")
+                        .HasColumnName("public_video_urls")
+                        .HasDefaultValueSql("ARRAY[]::text[]");
+
                     b.Property<int?>("QualityStars")
                         .HasColumnType("integer")
                         .HasColumnName("quality_stars");

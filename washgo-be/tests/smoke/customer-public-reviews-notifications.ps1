@@ -13,6 +13,20 @@ function Publish($Id,$Public) {
 function Visibility($Id,$Hidden) {
     Call-Api Patch "/rating/$Id/visibility" @{expectedVersion=(Review $Id).version;operationId=[Guid]::NewGuid().ToString();isHidden=$Hidden;reason='Fixture moderation'} $admin | Out-Null
 }
+function Upload-ReviewVideo($Name,$Mime,[byte[]]$Bytes) {
+    Add-Type -AssemblyName System.Net.Http
+    $client=New-Object System.Net.Http.HttpClient
+    try {
+        $client.DefaultRequestHeaders.Authorization=New-Object System.Net.Http.Headers.AuthenticationHeaderValue('Bearer',$customer)
+        $form=New-Object System.Net.Http.MultipartFormDataContent
+        $content=New-Object System.Net.Http.ByteArrayContent(,$Bytes)
+        $content.Headers.ContentType=[System.Net.Http.Headers.MediaTypeHeaderValue]::Parse($Mime)
+        $form.Add($content,'file',$Name)
+        $response=$client.PostAsync("$BaseUrl/files/videos",$form).Result
+        if([int]$response.StatusCode -ne 201){throw "Review video upload failed with HTTP $([int]$response.StatusCode)."}
+        ($response.Content.ReadAsStringAsync().Result | ConvertFrom-Json).data.url
+    } finally { $client.Dispose() }
+}
 try {
     foreach($role in @('Admin','Customer','Merchant')) {
         for($attempt=0;$attempt -lt 2;$attempt++) {
@@ -50,7 +64,10 @@ VALUES ('$($ratingIds[$n])','$orderId','PU$($run.Substring(0,14))$n','$owner','P
     $suffix=[Text.Encoding]::UTF8.GetBytes("`r`n--$boundary--`r`n")
     $uploaded=(Invoke-RestMethod -Uri "$BaseUrl/files/images" -Method Post -Headers @{Authorization="Bearer $customer"} -ContentType "multipart/form-data; boundary=$boundary" -Body ([byte[]]($prefix+$image+$suffix))).data.url
     if(!$uploaded){throw 'Image upload fixture missing.'}
-    Sql "UPDATE washgo.order_ratings SET image_urls=ARRAY['$uploaded'] WHERE id='$($ratingIds[0])';" | Out-Null
+    $mp4=Upload-ReviewVideo 'fixture.mp4' 'video/mp4' ([byte[]]@(0,0,0,12,102,116,121,112,105,115,111,109))
+    $webm=Upload-ReviewVideo 'fixture.webm' 'video/webm' ([byte[]]@(26,69,223,163,0,0,0,0,0,0,0,0))
+    $mov=Upload-ReviewVideo 'fixture.mov' 'video/quicktime' ([byte[]]@(0,0,0,12,102,116,121,112,113,116,32,32))
+    Sql "UPDATE washgo.order_ratings SET image_urls=ARRAY['$uploaded'],video_urls=ARRAY['$mp4','$webm'] WHERE id='$($ratingIds[0])';" | Out-Null
     Publish $ratingIds[0] $false
     if((Call-Api Get '/customer/reviews/summary' $null $customer).data.total -ne $baseline.total){throw 'Merchant-only approval leaked to Customer.'}
     Publish $ratingIds[0] $true
@@ -62,7 +79,7 @@ VALUES ('$($ratingIds[$n])','$orderId','PU$($run.Substring(0,14))$n','$owner','P
     if($mine.Count -ne 2){throw 'Unapproved review released or approved review missing.'}
     foreach($item in $mine){
         if($item.id -in $ratingIds -or $item.id -in $orderIds){throw 'Public ID reuses an internal identity.'}
-        if(@($item.PSObject.Properties.Name|Where-Object{$_ -notin @('id','overallStars','comment','imageUrls','publishedAt')}).Count){throw 'Public feedback leaked internal fields.'}
+        if(@($item.PSObject.Properties.Name|Where-Object{$_ -notin @('id','overallStars','comment','imageUrls','videoUrls','publishedAt')}).Count){throw 'Public feedback leaked internal fields.'}
     }
     $five=(Call-Api Get '/customer/reviews?page=1&take=20&stars=5' $null $customer).data
     if(@($five.items|Where-Object{$_.overallStars -ne 5}).Count -or !@($five.items|Where-Object{$_.comment -like "*$run*"}).Count){throw 'Valid stars filter ignored.'}
@@ -72,11 +89,21 @@ VALUES ('$($ratingIds[$n])','$orderId','PU$($run.Substring(0,14))$n','$owner','P
     $withImage=@($mine|Where-Object{$_.overallStars -eq 5})[0]
     if(@($withImage.imageUrls).Count -ne 1 -or $withImage.imageUrls[0] -match ($owner -replace '-','') -or $withImage.imageUrls[0] -like '/uploads/*'){throw 'Public media exposes owner/path.'}
     $publicImage=$withImage.imageUrls[0]
+    $publicVideo="/customer/reviews/$($withImage.id)/videos"
+    if(($withImage.videoUrls -join ',') -ne "$publicVideo/0,$publicVideo/1"){throw 'Public video aliases are missing, unordered, or disclose storage paths.'}
+    $video=Invoke-WebRequest -Uri "$BaseUrl$publicVideo/0" -UseBasicParsing
+    if($video.StatusCode -ne 200 -or $video.Headers['Content-Type'] -ne 'video/mp4' -or $video.RawContentLength -ne 12 -or
+       $video.Headers['Cache-Control'] -ne 'no-store' -or $video.Headers['X-Content-Type-Options'] -ne 'nosniff'){throw 'Guest MP4 response has incorrect media headers or bytes.'}
+    $otherVideo=Invoke-WebRequest -Uri "$BaseUrl$publicVideo/1" -Headers @{Authorization="Bearer $customer"} -UseBasicParsing
+    if($otherVideo.Headers['Content-Type'] -ne 'video/webm' -or $otherVideo.RawContentLength -ne 12){throw 'Customer WebM response has incorrect MIME or bytes.'}
+    foreach($index in @(-1,2,99)){Assert-Status 404 Get "$publicVideo/$index" $null $null}
+    Assert-Status 404 Get "/customer/reviews/$($ratingIds[0])/videos/0" $null $null
     $media=Invoke-WebRequest -Uri "$BaseUrl$publicImage" -Headers @{Authorization="Bearer $customer"} -UseBasicParsing
     if($media.StatusCode -ne 200 -or $media.Headers['Cache-Control'] -ne 'no-store'){throw 'Anonymous media response missing/no-store absent.'}
     Visibility $ratingIds[0] $true
     if((Call-Api Get '/customer/reviews/summary' $null $customer).data.total -ne ($baseline.total+1)){throw 'Hide did not update summary.'}
     Assert-Status 404 Get $publicImage $null $customer
+    Assert-Status 404 Get "$publicVideo/0" $null $null
     Visibility $ratingIds[0] $false
     if((Call-Api Get '/customer/reviews/summary' $null $customer).data.total -ne ($baseline.total+2)){throw 'Show did not restore publication.'}
     foreach($path in @('/customer/reviews?stars=6','/customer/reviews?take=21','/customer/reviews?page=0','/customer/reviews?serviceId=invalid')){Assert-Status 400 Get $path $null $customer}
@@ -91,17 +118,48 @@ VALUES ('$($ratingIds[$n])','$orderId','PU$($run.Substring(0,14))$n','$owner','P
     $guest=(Call-Api Get '/customer/reviews?page=1&take=20' $null $null).data
     $guestMine=@($guest.items|Where-Object{$_.comment -like "*$run*"})
     if ($guestMine.Count -ne 2 -or @($guestMine | ForEach-Object id) -notcontains $withImage.id) { throw 'Guest feed misses published reviews or shows unapproved ones.' }
-    if (@($guestMine[0].PSObject.Properties.Name|Where-Object{$_ -notin @('id','overallStars','comment','imageUrls','publishedAt')}).Count) { throw 'Guest review leaked private fields.' }
+    if (@($guestMine[0].PSObject.Properties.Name|Where-Object{$_ -notin @('id','overallStars','comment','imageUrls','videoUrls','publishedAt')}).Count) { throw 'Guest review leaked private fields.' }
+    $withoutVideo=@($guestMine | Where-Object overallStars -eq 4)[0]
+    $legacyAlias="/customer/reviews/$($withoutVideo.id)/videos/0"
+    $oldVersion=(Review $ratingIds[1]).version
+    Sql "UPDATE washgo.order_ratings SET video_urls=ARRAY['$mov'] WHERE id='$($ratingIds[1])';" | Out-Null
+    $fresh=Review $ratingIds[1]
+    if(!$fresh.canRefreshPublicVideos){throw 'Published review with an unapproved video cannot be approved again.'}
+    $beforeVideoApproval=(Call-Api Get '/customer/reviews?page=1&take=20&stars=4' $null $null).data.items |
+        Where-Object id -eq $withoutVideo.id
+    if($null -eq $beforeVideoApproval.videoUrls -or $beforeVideoApproval.videoUrls.Count -ne 0){throw 'Unapproved video leaked through the list.'}
+    Assert-Status 404 Get $legacyAlias $null $null
+    Assert-Status 409 Post "/rating/$($ratingIds[1])/publish" @{expectedVersion=$oldVersion;publishForGuests=$true} $admin
+    Publish $ratingIds[1] $true
+    $refresh=Review $ratingIds[1]
+    if($refresh.canRefreshPublicVideos -or $refresh.publicApprovedAt -ne $fresh.publicApprovedAt){throw 'Video approval changed the original publication date or stayed pending.'}
+    $movResult=Invoke-WebRequest -Uri "$BaseUrl$legacyAlias" -UseBasicParsing
+    if($movResult.Headers['Content-Type'] -ne 'video/quicktime' -or $movResult.RawContentLength -ne 12){throw 'MOV was not served after explicit video approval.'}
+    Sql "UPDATE washgo.order_ratings SET video_urls=ARRAY['$webm','$mov'] WHERE id='$($ratingIds[0])';" | Out-Null
+    $changed=(Call-Api Get '/customer/reviews?page=1&take=20&stars=5' $null $null).data.items | Where-Object id -eq $withImage.id
+    if(($changed.videoUrls -join ',') -ne "$publicVideo/1"){throw 'Removing a video exposed its replacement before re-approval.'}
+    Assert-Status 404 Get "$publicVideo/0" $null $null
+    $missing="/uploads/$($owner -replace '-', '')/$([Guid]::NewGuid().ToString('N')).mp4"
+    Sql "UPDATE washgo.order_ratings SET video_urls=ARRAY['$missing','$webm'],public_video_urls=ARRAY['$missing','$webm'] WHERE id='$($ratingIds[0])';" | Out-Null
+    $filtered=(Call-Api Get '/customer/reviews?page=1&take=20&stars=5' $null $null).data.items | Where-Object id -eq $withImage.id
+    if(($filtered.videoUrls -join ',') -ne "$publicVideo/1"){throw 'Missing media changed the remaining video index or hid the review.'}
+    Assert-Status 404 Get "$publicVideo/0" $null $null
+    $wrongOwner="/uploads/$($sessions.Admin.user.id -replace '-', '')/$([Guid]::NewGuid().ToString('N')).mp4"
+    Sql "UPDATE washgo.order_ratings SET video_urls=ARRAY['$wrongOwner','$webm'],public_video_urls=ARRAY['$wrongOwner','$webm'] WHERE id='$($ratingIds[0])';" | Out-Null
+    Assert-Status 404 Get "$publicVideo/0" $null $null
+    Sql "UPDATE washgo.order_ratings SET video_urls=ARRAY['$mp4','$webm'],public_video_urls=ARRAY['$mp4','$webm'] WHERE id='$($ratingIds[0])';" | Out-Null
     $guestSummary=(Call-Api Get '/customer/reviews/summary' $null $null).data
     if ($guestSummary.total -ne ($guestBaseline.total+2) -or @($guestSummary.distribution).Count -ne 5) { throw 'Guest summary has wrong approval scope.' }
     $guestImage=Invoke-WebRequest -Uri "$BaseUrl$publicImage" -UseBasicParsing
     if ($guestImage.StatusCode -ne 200 -or $guestImage.Headers['Cache-Control'] -ne 'no-store') { throw 'Guest image must load without JWT and without caching.' }
     Sql "UPDATE washgo.orders SET is_deleted=true WHERE id='$($orderIds[0])';" | Out-Null
     Assert-Status 404 Get $publicImage $null $null
+    Assert-Status 404 Get "$publicVideo/0" $null $null
     if ((Call-Api Get '/customer/reviews/summary' $null $null).data.total -ne ($guestBaseline.total+1)) { throw 'Review of deleted order remained public.' }
     Sql "UPDATE washgo.orders SET is_deleted=false WHERE id='$($orderIds[0])';" | Out-Null
     Sql "UPDATE washgo.order_ratings SET is_deleted=true WHERE id='$($ratingIds[0])';" | Out-Null
     Assert-Status 404 Get $publicImage $null $null
+    Assert-Status 404 Get "$publicVideo/0" $null $null
     Sql "UPDATE washgo.order_ratings SET is_deleted=false WHERE id='$($ratingIds[0])';" | Out-Null
     Visibility $ratingIds[0] $true
     Assert-Status 404 Get $publicImage $null $null
@@ -170,7 +228,7 @@ INSERT INTO washgo.notifications (id,user_id,type,title,content,link_type,messag
     if($byVisible.total -lt 1 -or !$byVisible.items[0].content.Contains($safeRow.content)){throw 'Query and visible content use different privacy rules.'}
     if((Call-Api Post '/notification/filter' @{keyword=$safe;types=@(11)} $customer).data.total -ne 0){throw 'Type filter lost after keyword projection.'}
     if((Call-Api Post '/notification/filter' @{keyword=$safe;unreadOnly=$true;fromDate=0;toDate=1} $customer).data.total -ne 0){throw 'Date/unread guards lost after safe search.'}
-    Write-Output 'PASS: one publication for Customers and guests (legacy Customer publications included, backfill), batch Duyệt và công khai with replay/lookup/key reuse, anonymous IDs/DTO, paging/summary/Hide/Show/validation/auth and SQL safe-notification search/count/owner filters.'
+    Write-Output 'PASS: publication for Customers/guests, approval and replay, anonymous image/video aliases, MP4/WebM/MOV, legacy video re-approval, removed/invalid media, paging and safe notification search.'
 }
 finally {
     $ids=($notes|ForEach-Object{"'$_'"})-join ',';Sql "DELETE FROM washgo.notifications WHERE id IN ($ids);" | Out-Null
