@@ -7,6 +7,7 @@ using Volo.Abp.Uow;
 using WashGo.Application.Contracts.Features.AdminContracts.Queries;
 using WashGo.Application.Contracts.Features.AdminContracts.Results;
 using WashGo.Application.Contracts.Features.AdminContracts.Services;
+using WashGo.Application.Features.MerchantApplication.Services;
 using WashGo.Application.Features.OrderAssignmentApplication.Services;
 using WashGo.Application.Features.SystemSettingApplication.Services;
 using WashGo.Core.Domain.Shared.Bases;
@@ -491,6 +492,7 @@ namespace WashGo.Application.Features.AdminApplication.Services
 
         public async Task<PaginatedResult<AdminLookupItemDto>> LookupMerchantsAsync(AdminLookupQuery query)
         {
+            using var snapshot = UnitOfWorkManager.Begin(requiresNew: true, isTransactional: true, isolationLevel: IsolationLevel.RepeatableRead);
             var q = await _merchantRepo.GetQueryableAsync();
             if (query.Status.HasValue) q = q.Where(m => (int)m.Status == query.Status.Value);
             if (!string.IsNullOrWhiteSpace(query.Keyword))
@@ -498,8 +500,14 @@ namespace WashGo.Application.Features.AdminApplication.Services
                 var k = query.Keyword.Trim().ToLower();
                 q = q.Where(m => m.BusinessName.ToLower().Contains(k));
             }
-            return await PageAsync(q.OrderBy(m => m.BusinessName).ThenBy(m => m.Id)
+            var result = await PageAsync(q.OrderBy(m => m.BusinessName).ThenBy(m => m.Id)
                 .Select(m => new AdminLookupItemDto { Id = m.Id, Name = m.BusinessName, Status = (int)m.Status }), query);
+            var images = await LazyServiceProvider.LazyGetRequiredService<MerchantStoreImages>()
+                .ReadAsync(result.List.Select(m => m.Id).ToArray());
+            foreach (var merchant in result.List)
+                merchant.ImageUrls = images.GetValueOrDefault(merchant.Id) ?? [];
+            await snapshot.CompleteAsync();
+            return result;
         }
 
         public async Task<PaginatedResult<AdminLookupItemDto>> LookupLockersAsync(AdminLookupQuery query)

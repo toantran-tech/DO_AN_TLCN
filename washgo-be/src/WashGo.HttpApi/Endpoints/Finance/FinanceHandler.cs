@@ -24,7 +24,7 @@ namespace WashGo.HttpApi.Endpoints.Finance
                 (await svc.GetRevenueReportAsync(query)).CustomResult())
                 .RequireAuthorization("AdminOnly")
                 .WithName("Báo cáo doanh thu")
-                .WithSummary("Admin xem tổng doanh thu, theo Merchant, theo dịch vụ và theo ngày; lọc khoảng thời gian (Unix giây, mặc định 30 ngày) và Merchant.")
+                .WithSummary("Admin xem tổng doanh thu, theo Merchant, theo dịch vụ và theo ngày; lọc thời gian (Unix giây, mặc định 30 ngày) và Merchant. byMerchant và byService có imageUrls từ hồ sơ cửa hàng và danh mục dịch vụ hiện hành, [] khi thiếu ảnh.")
                 .WithOpenApi();
 
             group.MapPost("/revenue-report/export", async (FinancePeriodQuery query, IFinanceAppService svc) =>

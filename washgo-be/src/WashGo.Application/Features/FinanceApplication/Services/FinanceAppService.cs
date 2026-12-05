@@ -15,6 +15,8 @@ using WashGo.Application.Contracts.Features.FinanceContracts.Commands;
 using WashGo.Application.Contracts.Features.FinanceContracts.Queries;
 using WashGo.Application.Contracts.Features.FinanceContracts.Results;
 using WashGo.Application.Contracts.Features.FinanceContracts.Services;
+using WashGo.Application.Features.FileApplication.Services;
+using WashGo.Application.Features.MerchantApplication.Services;
 using WashGo.Application.Features.NotificationApplication.Services;
 using WashGo.Core.Domain.Shared.Bases;
 using WashGo.Domain.Entities.Finance;
@@ -25,6 +27,7 @@ using WashGo.Domain.Entities.WashOrder;
 using WashGo.Domain.Entities.WashOrder.Interfaces;
 using WashGo.Domain.Shared.Enums;
 using System.Data;
+using WashServiceEntity = WashGo.Domain.Entities.WashService.WashService;
 
 namespace WashGo.Application.Features.FinanceApplication.Services
 {
@@ -123,7 +126,10 @@ namespace WashGo.Application.Features.FinanceApplication.Services
             return (await _merchantRepo.GetListAsync(x => list.Contains(x.Id))).ToDictionary(x => x.Id);
         }
 
-        public async Task<BaseResponse<RevenueReportDto>> GetRevenueReportAsync(FinancePeriodQuery query)
+        public Task<BaseResponse<RevenueReportDto>> GetRevenueReportAsync(FinancePeriodQuery query) =>
+            BuildRevenueReportAsync(query, includeImages: true);
+
+        private async Task<BaseResponse<RevenueReportDto>> BuildRevenueReportAsync(FinancePeriodQuery query, bool includeImages)
         {
             using var snapshot = UnitOfWorkManager.Begin(requiresNew: true, isTransactional: true, isolationLevel: IsolationLevel.RepeatableRead);
             var (from, to, error) = Period(query.FromDate, query.ToDate);
@@ -151,6 +157,10 @@ namespace WashGo.Application.Features.FinanceApplication.Services
             var items = await AsyncExecuter.ToListAsync((await _itemRepo.GetQueryableAsync()).Where(x => laundryOrderIds.Contains(x.WashOrderId)).Take(FinancialReportLimitException.MaximumSourceRows + 1));
             if (items.Count > FinancialReportLimitException.MaximumSourceRows) throw new FinancialReportLimitException();
 
+            var merchantImages = includeImages
+                ? await LazyServiceProvider.LazyGetRequiredService<MerchantStoreImages>().ReadAsync(merchants.Keys.ToArray()) : [];
+            var serviceImages = includeImages ? await ReadServiceImagesAsync(items.Select(x => x.ServiceId).Distinct().ToArray()) : [];
+
             var report = new RevenueReportDto
             {
                 GeneratedAt = DateTime.UtcNow,
@@ -169,6 +179,7 @@ namespace WashGo.Application.Features.FinanceApplication.Services
                     {
                         MerchantId = id,
                         MerchantName = id.HasValue && merchants.TryGetValue(id.Value, out var m) ? m.BusinessName : "(chưa gán Merchant)",
+                        ImageUrls = id.HasValue ? merchantImages.GetValueOrDefault(id.Value) ?? [] : [],
                         Revenue = payments.Where(x => x.MerchantId == id).Sum(x => x.Amount) -
                                   refunds.Where(x => x.MerchantId == id).Sum(x => x.Amount),
                         PaidOrderCount = payments.Where(x => x.MerchantId == id && x.Purpose == PaymentPurpose.Order)
@@ -180,6 +191,7 @@ namespace WashGo.Application.Features.FinanceApplication.Services
                     {
                         ServiceId = g.Key,
                         ServiceName = g.First().ServiceName,
+                        ImageUrls = serviceImages.GetValueOrDefault(g.Key) ?? [],
                         Amount = g.Sum(x => x.ActualSubTotal ?? x.SubTotal),
                         Quantity = g.Sum(x => x.ActualQuantity ?? x.Quantity)
                     })
@@ -206,9 +218,22 @@ namespace WashGo.Application.Features.FinanceApplication.Services
             return Success(report, empty ? "Không có dữ liệu trong khoảng thời gian này." : null);
         }
 
+        private async Task<Dictionary<Guid, List<string>>> ReadServiceImagesAsync(Guid[] serviceIds)
+        {
+            if (serviceIds.Length == 0)
+                return [];
+
+            var services = await LazyServiceProvider.LazyGetRequiredService<IRepository<WashServiceEntity, Guid>>().GetQueryableAsync();
+            var rows = await AsyncExecuter.ToListAsync(services
+                .Where(x => serviceIds.Contains(x.Id) && !x.IsDeleted && x.Images != null)
+                .Select(x => new { x.Id, x.Images }));
+            return rows.ToDictionary(x => x.Id, x => StoredImageUrls.Read(x.Images)
+                .Where(url => !string.IsNullOrWhiteSpace(url)).ToList());
+        }
+
         public async Task<BaseResponse<string>> ExportRevenueReportCsvAsync(FinancePeriodQuery query)
         {
-            var result = await GetRevenueReportAsync(query);
+            var result = await BuildRevenueReportAsync(query, includeImages: false);
             if (!result.Succeeded || result.Data == null)
                 return BadRequest<string>(result.Message ?? "Không thể xuất báo cáo. Vui lòng thử lại.");
             var r = result.Data;
