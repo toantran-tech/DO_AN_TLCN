@@ -83,11 +83,14 @@ UPDATE washgo.lockers SET available_slots=0 WHERE id='$lockerId';
     Write-Output '3. Lookups: compact, keyword, paging, Admin only'
     $m=Call-Api Get "/admin/lookups/merchants?keyword=$([uri]::EscapeDataString("Team Smoke Laundry $run"))" $null $admin
     if($m.total -ne 1 -or $m.list[0].id -ne $teamId -or $m.list[0].status -ne 1){throw "Merchant lookup wrong: $($m | ConvertTo-Json -Depth 3 -Compress)"}
+    if($null -eq $m.list[0].imageUrls -or $m.list[0].imageUrls.Count -ne 0){throw 'Merchant without images must return an empty array.'}
     $lo=Call-Api Get "/admin/lookups/lockers?keyword=$([uri]::EscapeDataString("Dash Locker $run"))" $null $admin
     if($lo.total -ne 1 -or $lo.list[0].id -ne "$lockerId" -or $lo.list[0].totalBoxes -ne 6 -or -not $lo.list[0].code){throw 'Locker lookup wrong.'}
+    if($lo.list[0].PSObject.Properties['imageUrls']){throw 'Locker lookup contract changed.'}
     $big=Call-Api Get '/admin/lookups/merchants?take=500' $null $admin
     if($big.pageSize -ne 50){throw 'Take not capped.'}
     Assert-Status 403 Get '/admin/lookups/lockers' $null $customer
+    Assert-Status 403 Get '/admin/lookups/merchants' $null $customer
 
     Write-Output 'PASS: dashboard reads one snapshot with UTC times; customers active/locked/new, Merchant statuses, orders created/completed (status history)/cancelled in the period with previous-period comparison (period all has none), current waiting/overdue/in-progress counts, revenue by transaction time, locker boxes and nearly-full count, top Merchants with completed/cancelled/denominator/completion rate; rule-based alerts (source Rule) with system-wide summary, type/severity filters, stable severity-then-deadline paging including locker alerts; compact Merchant/Locker lookups with keyword and capped paging; Admin only.'
 }

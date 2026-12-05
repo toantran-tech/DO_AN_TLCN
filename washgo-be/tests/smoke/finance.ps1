@@ -5,6 +5,7 @@
     [string]$Database='washgo_db'
 )
 . "$PSScriptRoot/order-security.ps1" -BaseUrl $BaseUrl -PostgresContainer $PostgresContainer -PostgresUser $PostgresUser -Database $Database -HelpersOnly
+. "$PSScriptRoot/shipper-fixtures.ps1"
 
 # LOCAL DEV ONLY: a private Merchant B (commission 25%) with its own locker, service and Shipper,
 # so revenue and commission figures for the test period come only from orders created here.
@@ -50,7 +51,7 @@ INSERT INTO washgo.merchants SELECT (jsonb_populate_record(NULL::washgo.merchant
 'user_id','$merchantB','business_name','Finance Smoke Laundry','tax_code',NULL,'status',1,'commission_rate',25))).* FROM washgo.merchants m WHERE user_id='$seedMerchantId';
 INSERT INTO washgo.services SELECT (jsonb_populate_record(NULL::washgo.services,to_jsonb(s)||jsonb_build_object(
 'id','$serviceId','merchant_id','$merchantB','code','FIN_KG_$run','name','Finance Smoke Package','unit','kg',
-'base_price',100000,'price_per_item',NULL,'estimated_time',24,'is_active',true,'is_deleted',false))).* FROM washgo.services s WHERE merchant_id='$seedMerchantId' AND unit='kg' AND is_deleted=false LIMIT 1;
+'base_price',100000,'price_per_item',NULL,'estimated_time',24,'images',NULL,'is_active',true,'is_deleted',false))).* FROM washgo.services s WHERE merchant_id='$seedMerchantId' AND unit='kg' AND is_deleted=false LIMIT 1;
 INSERT INTO washgo.users SELECT (jsonb_populate_record(NULL::washgo.users,to_jsonb(u)||jsonb_build_object(
 'id','$shipperUser','email','finance-shipper-$run@example.com','full_name','Finance Smoke Shipper','phone',NULL,'auth_provider',1,'provider_id',NULL,'is_active',true))).* FROM washgo.users u WHERE id='$seedShipperUser';
 INSERT INTO washgo.shippers SELECT (jsonb_populate_record(NULL::washgo.shippers,to_jsonb(s)||jsonb_build_object(
@@ -78,6 +79,7 @@ INSERT INTO washgo.shippers SELECT (jsonb_populate_record(NULL::washgo.shippers,
     $to=[DateTimeOffset]::UtcNow.ToUnixTimeSeconds()+1
 
     Write-Output '2. Revenue report (UC 3.8.1)'
+    Assert-Status 401 Post '/finance/revenue-report' @{} $null
     Assert-Status 403 Post '/finance/revenue-report' @{} $customer
     Assert-Status 403 Post '/finance/revenue-report' @{} $seedMerchant
     Assert-Status 400 Post '/finance/revenue-report' @{fromDate=$to;toDate=$from} $admin
@@ -93,6 +95,68 @@ INSERT INTO washgo.shippers SELECT (jsonb_populate_record(NULL::washgo.shippers,
         -Headers @{Authorization="Bearer $admin"} -Body (@{fromDate=$from;toDate=$to;merchantId="$merchantB"}|ConvertTo-Json)
     $text=if($csv.Content -is [byte[]]){[Text.Encoding]::UTF8.GetString($csv.Content)}else{"$($csv.Content)"}
     if($csv.Headers['Content-Type'] -notmatch 'text/csv' -or $text -notmatch 'Tong doanh thu,130000' -or $text -notmatch 'Finance Smoke Package'){throw 'CSV export wrong.'}
+
+    Write-Output '2a. Revenue images: current approved Merchant and catalog images'
+    if($null -eq $r.byMerchant[0].imageUrls -or $r.byMerchant[0].imageUrls.Count -ne 0 -or
+       $null -eq $r.byService[0].imageUrls -or $r.byService[0].imageUrls.Count -ne 0){throw 'Missing images must be empty arrays.'}
+    $storeImages=@((Upload-TestImage $merchantTok), (Upload-TestImage $merchantTok))
+    $serviceImage=Upload-TestImage $admin
+    if(!$storeImages[0] -or !$storeImages[1] -or !$serviceImage){throw 'Failed to upload finance image fixtures.'}
+    $profile=(Call-Api Get '/merchant-profile/' $null $merchantTok).data
+    $request=(Call-Api Post '/merchant-profile/update-requests' @{
+        businessName='Finance Smoke Laundry Approved'; address=$profile.address; city=$profile.city; phone='0901234567'
+        imageUrls=$storeImages; expectedMerchantVersion=$profile.version
+    } $merchantTok).data
+    $reportQuery=@{fromDate=$from;toDate=$to;merchantId="$merchantB"}
+    $pending=(Call-Api Post '/finance/revenue-report' $reportQuery $admin).data
+    if($pending.byMerchant[0].merchantName -ne $r.byMerchant[0].merchantName -or
+       $null -eq $pending.byMerchant[0].imageUrls -or $pending.byMerchant[0].imageUrls.Count -ne 0){throw 'Pending Merchant images leaked into the report.'}
+    Call-Api Post "/merchant-profile-request/$($request.id)/approve?expectedVersion=$($request.version)" $null $admin | Out-Null
+    Sql "UPDATE washgo.services SET name='Finance Catalog Renamed', images=jsonb_build_array('$serviceImage'::text) WHERE id='$serviceId';" | Out-Null
+    $imaged=(Call-Api Post '/finance/revenue-report' $reportQuery $admin).data
+    if($imaged.byMerchant[0].merchantId -ne "$merchantB" -or $imaged.byMerchant[0].merchantName -ne 'Finance Smoke Laundry Approved' -or
+       ($imaged.byMerchant[0].imageUrls -join ',') -ne ($storeImages -join ',')){throw 'Report did not return the approved Merchant name and ordered images.'}
+    $lookup=Call-Api Get '/admin/lookups/merchants?keyword=Finance%20Smoke%20Laundry%20Approved' $null $admin
+    $lookupRow=$lookup.list | Where-Object id -eq "$merchantB"
+    if(($lookupRow.imageUrls -join ',') -ne ($storeImages -join ',')){throw 'Merchant lookup images do not match the report.'}
+    if($imaged.byService[0].serviceId -ne "$serviceId" -or $imaged.byService[0].imageUrls.Count -ne 1 -or
+       $imaged.byService[0].imageUrls[0] -ne $serviceImage -or $imaged.byService[0].serviceName -ne $r.byService[0].serviceName){
+        throw 'Report did not pair the historical service name with current images.'
+    }
+    Sql "UPDATE washgo.services SET is_deleted=true WHERE id='$serviceId';" | Out-Null
+    try {
+        $deleted=(Call-Api Post '/finance/revenue-report' $reportQuery $admin).data
+        if($deleted.byService.Count -ne 1 -or $deleted.byService[0].serviceName -ne $r.byService[0].serviceName -or
+           $null -eq $deleted.byService[0].imageUrls -or $deleted.byService[0].imageUrls.Count -ne 0){throw 'Deleted service lost its historical row or leaked an image.'}
+        foreach($result in @($imaged,$deleted)){
+            if($result.totalRevenue -ne $r.totalRevenue -or $result.refundedAmount -ne $r.refundedAmount -or
+               $result.paidOrderCount -ne $r.paidOrderCount -or $result.byMerchant[0].revenue -ne $r.byMerchant[0].revenue -or
+               $result.byService[0].amount -ne $r.byService[0].amount -or $result.byService[0].quantity -ne $r.byService[0].quantity){
+                throw 'Adding image metadata changed financial results.'
+            }
+        }
+    } finally {
+        Sql "UPDATE washgo.services SET is_deleted=false WHERE id='$serviceId';" | Out-Null
+    }
+
+    $unfilteredQuery=@{fromDate=$from;toDate=$to}
+    $beforeUnassigned=(Call-Api Post '/finance/revenue-report' $unfilteredQuery $admin).data.byMerchant |
+        Where-Object { $null -eq $_.merchantId }
+    $paymentIds=@(Sql "SELECT id FROM washgo.payment_transactions WHERE order_id IN ('$o1','$o2','$o3') AND merchant_id_snapshot='$merchantB' AND completed_at IS NOT NULL;")
+    if($paymentIds.Count -ne 3){throw 'Expected three completed payments with a Merchant snapshot.'}
+    $idList=($paymentIds | ForEach-Object { "'$([Guid]$_)'" }) -join ','
+    Sql "UPDATE washgo.payment_transactions SET merchant_id_snapshot=NULL WHERE id IN ($idList);" | Out-Null
+    try {
+        $refundOnly=(Call-Api Post '/finance/revenue-report' $reportQuery $admin).data
+        if($refundOnly.byMerchant.Count -ne 1 -or $refundOnly.byMerchant[0].revenue -ne -100000 -or
+           ($refundOnly.byMerchant[0].imageUrls -join ',') -ne ($storeImages -join ',')){throw 'Refund-only Merchant lost its images.'}
+        $unassigned=(Call-Api Post '/finance/revenue-report' $unfilteredQuery $admin).data.byMerchant |
+            Where-Object { $null -eq $_.merchantId }
+        if($null -eq $unassigned.imageUrls -or $unassigned.imageUrls.Count -ne 0 -or
+           $unassigned.revenue -ne ([decimal]$beforeUnassigned.revenue + 230000)){throw 'Unassigned transactions did not return an empty image array.'}
+    } finally {
+        Sql "UPDATE washgo.payment_transactions SET merchant_id_snapshot='$merchantB' WHERE id IN ($idList);" | Out-Null
+    }
 
     Write-Output '3. Commission per Merchant (UC 3.8.2)'
     Assert-Status 403 Post '/finance/commissions' @{} $seedMerchant
