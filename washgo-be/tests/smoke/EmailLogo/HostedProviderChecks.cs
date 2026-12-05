@@ -105,6 +105,33 @@ internal static class HostedProviderChecks
         Check(error != null && requests == before, "Cross-owner evidence rejected before storage access");
         await storage.DeleteAsync(uploadKey);
         Check(!await storage.ExistsAsync(uploadKey), "Deleted media is absent");
+        var videoKey = $"{owner:N}/{Guid.NewGuid():N}.mp4";
+        var videoMime = "video/mp4";
+        var videoSize = UploadStorage.MaxVideoBytes;
+        var videoMissing = false;
+        var legacyInfo = false;
+        handler.Handle = request =>
+        {
+            var path = request.RequestUri!.AbsolutePath;
+            if (path.StartsWith("/storage/v1/bucket/"))
+                return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK) { Content = JsonContent.Create(new { @public = false }) });
+            Check(path.EndsWith("/object/info/authenticated/washgo-uploads/" + videoKey), "Video list uses metadata, not a media download");
+            return Task.FromResult(videoMissing
+                ? new HttpResponseMessage(HttpStatusCode.BadRequest) { Content = JsonContent.Create(new { statusCode = "404", code = "NoSuchKey" }) }
+                : new HttpResponseMessage(HttpStatusCode.OK) { Content = legacyInfo
+                    ? JsonContent.Create(new { metadata = new { size = videoSize, mimetype = videoMime } })
+                    : JsonContent.Create(new { size = videoSize, content_type = videoMime }) });
+        };
+        Check(await storage.IsVideoAvailableAsync(videoKey), "Supabase video at upload limit");
+        legacyInfo = true;
+        Check(await storage.IsVideoAvailableAsync(videoKey), "Supabase legacy video metadata");
+        videoSize++;
+        Check(!await storage.IsVideoAvailableAsync(videoKey), "Oversized video excluded");
+        videoSize = 12;
+        videoMime = "text/html";
+        Check(!await storage.IsVideoAvailableAsync(videoKey), "Wrong MIME excluded");
+        videoMissing = true;
+        Check(!await storage.IsVideoAvailableAsync(videoKey), "Deleted video excluded");
         handler.Handle = request => Task.FromResult(request.RequestUri!.AbsolutePath.StartsWith("/storage/v1/bucket/")
             ? new HttpResponseMessage(HttpStatusCode.OK) { Content = JsonContent.Create(new { @public = false }) }
             : new HttpResponseMessage(HttpStatusCode.BadRequest) { Content = JsonContent.Create(new { statusCode = "400", code = "InvalidRequest" }) });

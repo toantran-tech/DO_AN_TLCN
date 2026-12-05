@@ -3,10 +3,13 @@ namespace WashGo.Application.Features.FileApplication.Services;
 /// <summary>Bound upload size before sending it to storage; temporary bytes are deleted on dispose.</summary>
 internal static class UploadBuffer
 {
+    public static FileStream OpenTemporaryFile() =>
+        new(Path.Combine(Path.GetTempPath(), $"washgo-media-{Guid.NewGuid():N}"),
+            FileMode.CreateNew, FileAccess.ReadWrite, FileShare.None, 65536, FileOptions.Asynchronous | FileOptions.DeleteOnClose);
+
     public static async Task<FileStream> CreateAsync(ReadOnlyMemory<byte> header, Stream source, long maximum)
     {
-        var output = new FileStream(Path.Combine(Path.GetTempPath(), $"washgo-upload-{Guid.NewGuid():N}"),
-            FileMode.CreateNew, FileAccess.ReadWrite, FileShare.None, 65536, FileOptions.Asynchronous | FileOptions.DeleteOnClose);
+        var output = OpenTemporaryFile();
         try
         {
             await output.WriteAsync(header);

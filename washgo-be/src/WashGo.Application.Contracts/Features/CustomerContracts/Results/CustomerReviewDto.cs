@@ -5,5 +5,6 @@ public class CustomerReviewDto
     public int OverallStars { get; set; }
     public string? Comment { get; set; }
     public List<string> ImageUrls { get; set; } = [];
+    public List<string> VideoUrls { get; set; } = [];
     public DateTime PublishedAt { get; set; }
 }

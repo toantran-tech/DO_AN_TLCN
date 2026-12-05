@@ -114,14 +114,49 @@ public sealed class ObjectStorage(IConfiguration configuration, IHttpClientFacto
     {
         ValidateKey(key, documents);
         if (!IsCloud) return File.Exists(LocalPath(key, documents));
+        using var response = await OpenInfoAsync(key, documents, cancellationToken);
+        if (await IsMissingAsync(response, cancellationToken)) return false;
+        EnsureSuccess(response);
+        return true;
+    }
+
+    public async Task<bool> IsVideoAvailableAsync(string key, CancellationToken cancellationToken = default)
+    {
+        ValidateKey(key, documents: false);
+        var extension = Path.GetExtension(key);
+        if (!IsCloud)
+        {
+            try
+            {
+                await using var file = File.OpenRead(LocalPath(key, documents: false));
+                return file.Length > 0 && file.Length <= UploadStorage.MaxVideoBytes &&
+                    await VideoUploadAppService.ReadContentTypeAsync(file, extension, cancellationToken) != null;
+            }
+            catch (FileNotFoundException) { return false; }
+            catch (DirectoryNotFoundException) { return false; }
+        }
+
+        using var response = await OpenInfoAsync(key, documents: false, cancellationToken);
+        if (await IsMissingAsync(response, cancellationToken)) return false;
+        EnsureSuccess(response);
+        var info = await response.Content.ReadFromJsonAsync<JsonElement>(cancellationToken: cancellationToken);
+        if (info.ValueKind != JsonValueKind.Object) return false;
+        var metadata = info.TryGetProperty("metadata", out var entry) && entry.ValueKind == JsonValueKind.Object ? entry : info;
+        if (!info.TryGetProperty("size", out var size) && !metadata.TryGetProperty("size", out size)) return false;
+        if (!info.TryGetProperty("content_type", out var type) && !metadata.TryGetProperty("mimetype", out type)) return false;
+        var expectedType = extension switch { ".mp4" => "video/mp4", ".webm" => "video/webm", ".mov" => "video/quicktime", _ => null };
+        return expectedType != null && size.ValueKind == JsonValueKind.Number && size.TryGetInt64(out var length) &&
+            length > 0 && length <= UploadStorage.MaxVideoBytes && type.ValueKind == JsonValueKind.String &&
+            string.Equals(type.GetString(), expectedType, StringComparison.OrdinalIgnoreCase);
+    }
+
+    private async Task<HttpResponseMessage> OpenInfoAsync(string key, bool documents, CancellationToken cancellationToken)
+    {
         var bucket = Bucket(documents);
         await CheckBucketAsync(bucket, cancellationToken);
         // GET info preserves the structured NoSuchKey error; HEAD has no error body.
         using var request = Request(HttpMethod.Get, $"object/info/authenticated/{bucket}/{key}");
-        using var response = await SendAsync(request, cancellationToken, HttpCompletionOption.ResponseHeadersRead);
-        if (await IsMissingAsync(response, cancellationToken)) return false;
-        EnsureSuccess(response);
-        return true;
+        return await SendAsync(request, cancellationToken, HttpCompletionOption.ResponseHeadersRead);
     }
 
     public async Task PutAsync(string key, Stream content, string contentType, bool documents = false, CancellationToken cancellationToken = default)
