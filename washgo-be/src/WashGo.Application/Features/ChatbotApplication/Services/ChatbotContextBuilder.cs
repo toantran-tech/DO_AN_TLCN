@@ -60,7 +60,7 @@ public class ChatbotContextBuilder(ICustomerCatalogAppService catalog, IPolicyAp
                 break;
             case "lockers":
                 Allowed(args, "city", "district", "keyword");
-                var city = context?.City?.Trim() ?? Arg(args, "city"); 
+                var city = context?.City?.Trim() ?? Arg(args, "city");
                 var district = context?.District?.Trim() ?? Arg(args, "district");
                 if (context?.Location == null && string.IsNullOrWhiteSpace(city) && string.IsNullOrWhiteSpace(district) && string.IsNullOrWhiteSpace(Arg(args, "keyword")))
                 {
