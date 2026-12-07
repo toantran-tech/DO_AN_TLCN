@@ -48,7 +48,7 @@ public class ChatbotContextBuilder(ICustomerCatalogAppService catalog, IPolicyAp
                 if (min < 0 || max < 0 || min > max || min > 1_000_000_000 || max > 1_000_000_000) throw new ChatbotException("InvalidAiToolCall");
                 var found = await catalog.GetServicesAsync(new CustomerServiceFilterQuery
                 {
-                    Keyword = Arg(args, "keyword"), Take = 5, Page = 1, ServiceTypes = types,
+                    Keyword = Arg(args, "keyword"), Take = 100, Page = 1, ServiceTypes = types,
                     PriceRanges = min.HasValue || max.HasValue ? [new ServicePriceRangeQuery { MinPrice = min, MaxPrice = max }] : []
                 });
                 if (!found.Succeeded) throw new ChatbotException("ChatDataUnavailable");
@@ -56,11 +56,12 @@ public class ChatbotContextBuilder(ICustomerCatalogAppService catalog, IPolicyAp
                     cards.Add(Card("Service", service.Id, service.Name, new { service.Code, service.Name, description = Short(service.Description, 500),
                         service.CategoryId, service.CategoryName, service.CategoryCode, service.Unit, service.UnitPrice, service.PricePerKg, service.PricePerItem, service.EstimatedDurationHours, service.ServiceType }));
                 sources.Add(Source("service-catalog", "Danh mục dịch vụ đang bán"));
-                data = new { services = cards, noResults = cards.Count == 0, note = "Giá niêm yết, không phải giá cuối của đơn sau cân/giảm giá/phụ phí. Tối đa 5 kết quả." };
+                data = new { services = cards, noResults = cards.Count == 0, note = $"Giá niêm yết, không phải giá cuối của đơn sau cân/giảm giá/phụ phí. Tối đa {100} kết quả." };
                 break;
             case "lockers":
                 Allowed(args, "city", "district", "keyword");
-                var city = context?.City?.Trim() ?? Arg(args, "city"); var district = context?.District?.Trim() ?? Arg(args, "district");
+                var city = context?.City?.Trim() ?? Arg(args, "city"); 
+                var district = context?.District?.Trim() ?? Arg(args, "district");
                 if (context?.Location == null && string.IsNullOrWhiteSpace(city) && string.IsNullOrWhiteSpace(district) && string.IsNullOrWhiteSpace(Arg(args, "keyword")))
                 {
                     data = new { requiresLocationOrArea = true, instruction = "Xin phép chia sẻ vị trí hoặc hỏi tỉnh/thành phố, quận/huyện. Chưa có vị trí nên không biết locker gần nhất." };
