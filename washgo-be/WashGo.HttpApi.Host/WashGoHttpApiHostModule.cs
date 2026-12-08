@@ -32,6 +32,7 @@ using WashGo.Application.Features.FileApplication.Services;
 using WashGo.Core.Endpoint;
 using WashGo.EntityFrameworkCore;
 using WashGo.EntityFrameworkCore.EntityFrameworkCore;
+using WashGo.EntityFrameworkCore.Seeding;
 using WashGo.HttpApi;
 using WashGo.HttpApi.Hubs;
 using WashGo.HttpApi.Host.Workers;
@@ -337,6 +338,10 @@ namespace WashGo.HttpApi.Host
                     dbContext.Database.Migrate();
 
                     var configuration = scope.ServiceProvider.GetRequiredService<IConfiguration>();
+                    // Every environment (not only demo seeding) needs a terms version in force for /policy/current,
+                    // /policy/customer and acknowledge. Only adds the baseline when none is in force; never edits a version.
+                    if (configuration.GetValue("Terms:EnsureBaseline", true))
+                        AsyncHelper.RunSync(() => scope.ServiceProvider.GetRequiredService<TermsPolicyBootstrap>().EnsureCurrentAsync());
                     if (configuration.GetValue("Seeding:Enabled", env.IsDevelopment()))
                     {
                         var seeder = scope.ServiceProvider.GetRequiredService<IDataSeeder>();
