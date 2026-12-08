@@ -6,6 +6,7 @@ using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.Logging.Abstractions;
 using WashGo.Application.Features.AuthApplication.Services;
 using WashGo.Application.Features.AuthApplication.Templates;
+using WashGo.Application.Features.CustomerApplication.Services;
 using WashGo.Application.Features.FileApplication.Services;
 using WashGo.Domain.Shared.Enums;
 
@@ -89,6 +90,19 @@ internal static class HostedProviderChecks
         using var upload = new MemoryStream(payload);
         await storage.PutAsync(uploadKey, upload, "image/png");
         Check(upload.CanRead && await storage.ExistsAsync(uploadKey), "Upload stream ownership and existence");
+        using var mediaCache = new ReviewMediaAvailabilityCache();
+        var releaseCheck = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        before = requests;
+        var concurrentChecks = Enumerable.Range(0, 5).Select(_ => mediaCache.GetAsync(uploadKey, async () =>
+        {
+            await releaseCheck.Task;
+            return await storage.ExistsAsync(uploadKey);
+        })).ToArray();
+        releaseCheck.SetResult();
+        Check((await Task.WhenAll(concurrentChecks)).All(available => available) && requests == before + 2,
+            "Concurrent review lists share one bucket check and one object metadata request");
+        Check(await mediaCache.GetAsync(uploadKey, () => storage.ExistsAsync(uploadKey)) && requests == before + 2,
+            "A warm review list reads availability without calling Storage");
         Check((await storage.ReadAsync(uploadKey, 1024))!.SequenceEqual(payload), "Authenticated media download");
         using var document = new MemoryStream(payload);
         await storage.PutAsync(documentKey, document, "application/pdf", documents: true);
@@ -105,6 +119,7 @@ internal static class HostedProviderChecks
         Check(error != null && requests == before, "Cross-owner evidence rejected before storage access");
         await storage.DeleteAsync(uploadKey);
         Check(!await storage.ExistsAsync(uploadKey), "Deleted media is absent");
+        Check(await storage.ReadAsync(uploadKey, 1024) == null, "Cached review availability cannot serve a deleted file");
         var videoKey = $"{owner:N}/{Guid.NewGuid():N}.mp4";
         var videoMime = "video/mp4";
         var videoSize = UploadStorage.MaxVideoBytes;

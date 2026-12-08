@@ -47,9 +47,19 @@ public static class HostedAssetEndpoints
             };
             context.Response.Headers["X-Content-Type-Options"] = "nosniff";
             context.Response.Headers.CacheControl = "no-store";
+            var isImage = extension is ".jpg" or ".png" or ".webp";
+            if (isImage)
+            {
+                context.Response.OnStarting(() =>
+                {
+                    if (context.Response.StatusCode == StatusCodes.Status200OK)
+                        context.Response.Headers.CacheControl = "private, max-age=60";
+                    return Task.CompletedTask;
+                });
+            }
             try
             {
-                var maximum = extension is ".jpg" or ".png" or ".webp" ? UploadStorage.MaxImageBytes : UploadStorage.MaxVideoBytes;
+                var maximum = isImage ? UploadStorage.MaxImageBytes : UploadStorage.MaxVideoBytes;
                 if (!await storage.CopyUploadToAsync(owner + "/" + file, context.Response.Body, maximum, context.RequestAborted))
                     context.Response.StatusCode = 404;
             }
