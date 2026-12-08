@@ -14,7 +14,8 @@ using WashGo.Domain.Shared.Enums;
 namespace WashGo.Application.Features.CustomerApplication.Services;
 
 public class CustomerReviewAppService(IRepository<OrderRating, Guid> ratings,
-    IRepository<WashOrder, Guid> orders, ObjectStorage objects) : WashGoAppService, ICustomerReviewAppService
+    IRepository<WashOrder, Guid> orders, ObjectStorage objects, ReviewMediaAvailabilityCache mediaAvailability)
+    : WashGoAppService, ICustomerReviewAppService
 {
     private static readonly Regex ImagePath = new(@"^/uploads/(?<owner>[0-9a-f]{32})/(?<file>[0-9a-f]{32}\.(jpg|png|webp))$", RegexOptions.Compiled);
 
@@ -46,14 +47,15 @@ public class CustomerReviewAppService(IRepository<OrderRating, Guid> ratings,
             for (var index = 0; index < row.ImageUrls.Count; index++)
             {
                 var key = SafeImageKey(row, index);
-                if (key != null && await objects.ExistsAsync(key)) images.Add($"/customer/reviews/{row.PublicId}/images/{index}");
+                if (key != null && await IsMediaAvailableAsync(key, () => objects.ExistsAsync(key)))
+                    images.Add($"/customer/reviews/{row.PublicId}/images/{index}");
             }
             var videos = new List<string>();
             var videoCount = Math.Min(row.PublicVideoUrls.Count, UploadStorage.MaxVideosPerSubmission);
             for (var index = 0; index < videoCount; index++)
             {
                 var key = SafeVideoKey(row.CustomerId, row.VideoUrls, row.PublicVideoUrls, index);
-                if (key != null && await objects.IsVideoAvailableAsync(key))
+                if (key != null && await IsMediaAvailableAsync(key, () => objects.IsVideoAvailableAsync(key)))
                     videos.Add($"/customer/reviews/{row.PublicId}/videos/{index}");
             }
             result.Items.Add(new CustomerReviewDto { Id = row.PublicId!.Value, OverallStars = row.OverallStars,
@@ -62,6 +64,9 @@ public class CustomerReviewAppService(IRepository<OrderRating, Guid> ratings,
         await uow.CompleteAsync();
         return Success(result);
     }
+
+    private Task<bool> IsMediaAvailableAsync(string key, Func<Task<bool>> check) =>
+        objects.IsCloud ? mediaAvailability.GetAsync(key, check) : check();
 
     public async Task<BaseResponse<CustomerReviewSummaryDto>> SummaryAsync()
     {
