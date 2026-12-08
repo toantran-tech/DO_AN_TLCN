@@ -29,6 +29,9 @@ INSERT INTO washgo.customers SELECT (jsonb_populate_record(NULL::washgo.customer
     Write-Output '1. Public policy: version, content, effective date and the rules in force'
     $pub=(Call-Api Get '/policy/current' $null $null).data
     if(!$pub.terms.version -or !$pub.terms.content -or !$pub.terms.effectiveFrom -or !$pub.serverNow){throw 'Public terms incomplete.'}
+    # Startup bootstrap (every environment, also with Seeding:Enabled=false) keeps a version in force; served = latest in force.
+    $inForce=(Sql "SELECT version FROM washgo.terms_policies WHERE effective_from <= now() ORDER BY effective_from DESC, created_at DESC LIMIT 1;").Trim()
+    if(!$inForce -or $inForce -ne $pub.terms.version){throw "No terms version in force or /policy/current serves '$($pub.terms.version)' instead of '$inForce'."}
     $settings=(Call-Api Get '/system-setting' $null $admin).data
     if($pub.rules.depositWindowMinutes -ne $settings.depositWindowMinutes -or $pub.rules.cancelDepositedPercent -ne $settings.cancelDepositedPercent -or $pub.rules.storageFeePerDay -ne $settings.storageFeePerDay -or $pub.rules.unpaidStorageAfterDays -ne 7){throw 'Rules differ from system settings.'}
     $version=$pub.terms.version
