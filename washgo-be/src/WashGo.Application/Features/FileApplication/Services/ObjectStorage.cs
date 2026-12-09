@@ -8,20 +8,23 @@ using Volo.Abp.DependencyInjection;
 
 namespace WashGo.Application.Features.FileApplication.Services;
 
-/// <summary>Stable object keys; cloud credentials and document URLs never leave the backend.</summary>
+/// <summary>Stable object keys; cloud credentials and document URLs never leave the backend. Providers: Local, Supabase, Cloudinary.</summary>
 public sealed class ObjectStorage(IConfiguration configuration, IHttpClientFactory clients) : ITransientDependency
 {
     public const string HttpClientName = "WashGoStorage";
     private static readonly Regex UploadKey = new(@"^[0-9a-f]{32}/[0-9a-f]{32}\.(jpg|png|webp|mp4|webm|mov)\z");
     private static readonly Regex DocumentKey = new(@"^[0-9a-f]{32}\.(pdf|doc|docx)\z");
-    public bool IsCloud => Provider(configuration) == "Supabase";
+    public bool IsCloud => Provider(configuration) != "Local";
+    private bool IsCloudinary => Provider(configuration) == "Cloudinary";
+    private CloudinaryStorage Cloudinary => new(configuration, clients);
 
     public static string Provider(IConfiguration config)
     {
         var value = config["Storage:Provider"] ?? "Local";
         if (value.Equals("Local", StringComparison.OrdinalIgnoreCase)) return "Local";
         if (value.Equals("Supabase", StringComparison.OrdinalIgnoreCase)) return "Supabase";
-        throw new InvalidOperationException("Storage:Provider must be Local or Supabase.");
+        if (value.Equals("Cloudinary", StringComparison.OrdinalIgnoreCase)) return "Cloudinary";
+        throw new InvalidOperationException("Storage:Provider must be Local, Supabase or Cloudinary.");
     }
 
     private string Bucket(bool documents)
@@ -114,6 +117,7 @@ public sealed class ObjectStorage(IConfiguration configuration, IHttpClientFacto
     {
         ValidateKey(key, documents);
         if (!IsCloud) return File.Exists(LocalPath(key, documents));
+        if (IsCloudinary) return await Cloudinary.ExistsAsync(key, documents, cancellationToken);
         using var response = await OpenInfoAsync(key, documents, cancellationToken);
         if (await IsMissingAsync(response, cancellationToken)) return false;
         EnsureSuccess(response);
@@ -135,6 +139,7 @@ public sealed class ObjectStorage(IConfiguration configuration, IHttpClientFacto
             catch (FileNotFoundException) { return false; }
             catch (DirectoryNotFoundException) { return false; }
         }
+        if (IsCloudinary) return await Cloudinary.IsVideoAvailableAsync(key, cancellationToken);
 
         using var response = await OpenInfoAsync(key, documents: false, cancellationToken);
         if (await IsMissingAsync(response, cancellationToken)) return false;
@@ -176,6 +181,7 @@ public sealed class ObjectStorage(IConfiguration configuration, IHttpClientFacto
             catch { if (created) File.Delete(path); throw; }
             return;
         }
+        if (IsCloudinary) { await Cloudinary.PutAsync(key, content, contentType, documents, cancellationToken); return; }
         var bucket = Bucket(documents);
         await CheckBucketAsync(bucket, cancellationToken);
         using var request = Request(HttpMethod.Post, $"object/{bucket}/{key}");
@@ -197,6 +203,7 @@ public sealed class ObjectStorage(IConfiguration configuration, IHttpClientFacto
             await using var file = File.OpenRead(path);
             return await ReadLimitedAsync(file, maxBytes, cancellationToken);
         }
+        if (IsCloudinary) return await Cloudinary.ReadAsync(key, maxBytes, documents, cancellationToken);
         var bucket = Bucket(documents);
         await CheckBucketAsync(bucket, cancellationToken);
         using var request = Request(HttpMethod.Get, $"object/authenticated/{bucket}/{key}");
@@ -212,6 +219,7 @@ public sealed class ObjectStorage(IConfiguration configuration, IHttpClientFacto
     {
         ValidateKey(key, documents);
         if (!IsCloud) { File.Delete(LocalPath(key, documents)); return; }
+        if (IsCloudinary) { await Cloudinary.DeleteAsync(key, documents, cancellationToken); return; }
         var bucket = Bucket(documents);
         await CheckBucketAsync(bucket, cancellationToken);
         using var request = Request(HttpMethod.Delete, "object/" + bucket);
@@ -231,6 +239,7 @@ public sealed class ObjectStorage(IConfiguration configuration, IHttpClientFacto
             await CopyLimitedAsync(input, destination, maxBytes, cancellationToken);
             return true;
         }
+        if (IsCloudinary) return await Cloudinary.CopyUploadToAsync(key, destination, maxBytes, cancellationToken);
         var bucket = Bucket(documents: false);
         await CheckBucketAsync(bucket, cancellationToken);
         using var request = Request(HttpMethod.Get, $"object/authenticated/{bucket}/{key}");
@@ -243,7 +252,7 @@ public sealed class ObjectStorage(IConfiguration configuration, IHttpClientFacto
         return true;
     }
 
-    private static async Task CopyLimitedAsync(Stream source, Stream destination, long maxBytes, CancellationToken cancellationToken)
+    internal static async Task CopyLimitedAsync(Stream source, Stream destination, long maxBytes, CancellationToken cancellationToken)
     {
         var buffer = new byte[65536];
         long total = 0;
