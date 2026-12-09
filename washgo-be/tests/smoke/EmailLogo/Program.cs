@@ -50,3 +50,4 @@ try
 finally { Directory.Delete(directory, recursive: true); }
 
 await HostedProviderChecks.RunAsync();
+await HostedProviderChecks.RunCloudinaryAsync();
