@@ -154,6 +154,132 @@ internal static class HostedProviderChecks
         Console.WriteLine("PASS: Brevo template/logo/auth/error contracts; Supabase private buckets, upload/read/delete, byte limit, traversal and owner checks (fake HTTP only).");
     }
 
+    /// <summary>Cloudinary adapter contract with fake HTTP: private uploads, signed reads/deletes, folders, metadata, errors.</summary>
+    public static async Task RunCloudinaryAsync()
+    {
+        const string secret = "fake-cloudinary-secret";
+        var settings = new Dictionary<string, string?>
+        {
+            ["Storage:Provider"] = "Cloudinary", ["Storage:Cloudinary:CloudName"] = "fixture-cloud",
+            ["Storage:Cloudinary:ApiKey"] = "123456789", ["Storage:Cloudinary:ApiSecret"] = secret, ["Storage:Cloudinary:Folder"] = "washgo"
+        };
+        var config = new ConfigurationBuilder().AddInMemoryCollection(settings).Build();
+        var handler = new StubHandler();
+        var storage = new ObjectStorage(config, new StubFactory(handler));
+        Check(storage.IsCloud && ObjectStorage.Provider(config) == "Cloudinary", "Cloudinary is a cloud provider");
+        // Independent implementation of the documented signing rule, checked against Cloudinary's published example.
+        static string Sign(IEnumerable<KeyValuePair<string, string>> values, string key) =>
+            Convert.ToHexString(System.Security.Cryptography.SHA1.HashData(Encoding.UTF8.GetBytes(
+                string.Join("&", values.Where(p => p.Key is not ("api_key" or "signature" or "file" or "signature_algorithm") && p.Value.Length > 0)
+                    .OrderBy(p => p.Key, StringComparer.Ordinal).Select(p => $"{p.Key}={p.Value}")) + key))).ToLowerInvariant();
+        Check(Sign([new("eager", "w_400,h_300,c_pad|w_260,h_200,c_crop"), new("public_id", "sample_image"), new("timestamp", "1315060510")], "abcd")
+              == "bfd09f95f331f558cbd1320e67aa8d488770583e", "Signing rule matches the Cloudinary documentation example");
+
+        var owner = Guid.NewGuid().ToString("N");
+        var file = Guid.NewGuid().ToString("N");
+        var uploadKey = $"{owner}/{file}.png";
+        var documentKey = $"{Guid.NewGuid():N}.pdf";
+        var payload = Encoding.UTF8.GetBytes("bounded fixture bytes");
+        var assets = new Dictionary<string, byte[]>();
+        var requests = 0;
+        void Signed(Dictionary<string, string> values, string what)
+        {
+            Check(values.GetValueOrDefault("api_key") == "123456789", what + ": api key");
+            Check(values.GetValueOrDefault("type") == "private", what + ": private delivery type");
+            Check(values.TryGetValue("timestamp", out var ts) && long.TryParse(ts, out _), what + ": timestamp");
+            Check(values.GetValueOrDefault("signature") == Sign(values, secret), what + ": signature");
+        }
+        handler.Handle = async request =>
+        {
+            requests++;
+            var uri = request.RequestUri!;
+            Check(uri.Scheme == "https" && uri.Host == "api.cloudinary.com" && uri.AbsolutePath.StartsWith("/v1_1/fixture-cloud/"), "Cloudinary API host and cloud");
+            var path = uri.AbsolutePath["/v1_1/fixture-cloud/".Length..];
+            if (path.StartsWith("resources/"))
+            {
+                var auth = Encoding.UTF8.GetString(Convert.FromBase64String(request.Headers.Authorization!.Parameter!));
+                Check(request.Headers.Authorization.Scheme == "Basic" && auth == "123456789:" + secret, "Admin API basic auth");
+                var parts = path.Split('/', 4);
+                var id = Uri.UnescapeDataString(parts[3]);
+                Check(parts[2] == "private", "Metadata of private assets only");
+                return assets.TryGetValue($"{parts[1]}:{id}", out var stored)
+                    ? new HttpResponseMessage(HttpStatusCode.OK) { Content = JsonContent.Create(new { resource_type = parts[1], format = parts[1] == "video" ? "mp4" : "png", bytes = stored.Length }) }
+                    : new HttpResponseMessage(HttpStatusCode.NotFound) { Content = JsonContent.Create(new { error = new { message = "Resource not found" } }) };
+            }
+            var resourceType = path.Split('/')[0];
+            var action = path.Split('/')[1];
+            if (action == "upload")
+            {
+                var form = (MultipartFormDataContent)request.Content!;
+                var values = new Dictionary<string, string>();
+                byte[]? bytes = null;
+                foreach (var part in form)
+                {
+                    var name = part.Headers.ContentDisposition!.Name!.Trim('"');
+                    if (name == "file") { bytes = await part.ReadAsByteArrayAsync(); Check(part.Headers.ContentType?.MediaType is "image/png" or "application/pdf", "Upload MIME type"); }
+                    else values[name] = await part.ReadAsStringAsync();
+                }
+                Signed(values, "Upload");
+                Check(values["overwrite"] == "false" && bytes != null, "Uploads never overwrite and carry the file");
+                Check(resourceType == (values["public_id"].StartsWith("washgo/documents/") ? "raw" : "image"), "Documents are raw, images are image assets");
+                assets[$"{resourceType}:{values["public_id"]}"] = bytes!;
+                return new HttpResponseMessage(HttpStatusCode.OK) { Content = JsonContent.Create(new { public_id = values["public_id"], existing = false }) };
+            }
+            if (action == "download")
+            {
+                var values = uri.Query.TrimStart('?').Split('&').Select(x => x.Split('=', 2)).ToDictionary(x => x[0], x => Uri.UnescapeDataString(x[1]));
+                Signed(values, "Download");
+                Check(resourceType == "raw" ? !values.ContainsKey("format") : values.GetValueOrDefault("format") == "png", "Download format");
+                return assets.TryGetValue($"{resourceType}:{values["public_id"]}", out var stored)
+                    ? new HttpResponseMessage(HttpStatusCode.OK) { Content = new ByteArrayContent(stored) }
+                    : new HttpResponseMessage(HttpStatusCode.NotFound);
+            }
+            Check(action == "destroy" && request.Method == HttpMethod.Post, "Known Cloudinary action");
+            var form2 = (await request.Content!.ReadAsStringAsync()).Split('&').Select(x => x.Split('=', 2))
+                .ToDictionary(x => Uri.UnescapeDataString(x[0]), x => Uri.UnescapeDataString(x[1].Replace('+', ' ')));
+            Signed(form2, "Destroy");
+            var removed = assets.Remove($"{resourceType}:{form2["public_id"]}");
+            return new HttpResponseMessage(HttpStatusCode.OK) { Content = JsonContent.Create(new { result = removed ? "ok" : "not found" }) };
+        };
+
+        using (var upload = new MemoryStream(payload))
+        {
+            await storage.PutAsync(uploadKey, upload, "image/png");
+            Check(upload.CanRead, "Upload stream stays owned by the caller");
+        }
+        Check(assets.ContainsKey($"image:washgo/uploads/{owner}/{file}"), "Media public id keeps the object key under the uploads folder");
+        Check(await storage.ExistsAsync(uploadKey), "Uploaded media exists");
+        Check((await storage.ReadAsync(uploadKey, 1024))!.SequenceEqual(payload), "Signed private media download");
+        using (var proxy = new MemoryStream())
+            Check(await storage.CopyUploadToAsync(uploadKey, proxy, 1024, CancellationToken.None) && proxy.ToArray().SequenceEqual(payload), "Media proxy stream");
+        await ExpectAsync<IOException>(async () => { await storage.ReadAsync(uploadKey, 1); });
+        using (var document = new MemoryStream(payload))
+            await storage.PutAsync(documentKey, document, "application/pdf", documents: true);
+        Check(assets.ContainsKey($"raw:washgo/documents/{documentKey}"), "Private documents are raw assets in their own folder");
+        Check((await storage.ReadAsync(documentKey, 1024, documents: true))!.SequenceEqual(payload), "Private document download");
+        var before = requests;
+        await ExpectAsync<ArgumentException>(() => storage.DeleteAsync("../" + documentKey, documents: true));
+        Check(requests == before, "Traversal rejected before network access");
+        await storage.DeleteAsync(uploadKey);
+        Check(!await storage.ExistsAsync(uploadKey) && await storage.ReadAsync(uploadKey, 1024) == null, "Deleted media is absent");
+        await storage.DeleteAsync(uploadKey);
+
+        var videoKey = $"{owner}/{Guid.NewGuid():N}.mp4";
+        Check(!await storage.IsVideoAvailableAsync(videoKey), "Missing video excluded");
+        assets[$"video:washgo/uploads/{videoKey[..^4]}"] = new byte[12];
+        Check(await storage.IsVideoAvailableAsync(videoKey), "Stored video is available from metadata");
+
+        handler.Handle = _ => Task.FromResult(new HttpResponseMessage(HttpStatusCode.Unauthorized));
+        await ExpectAsync<StorageUnavailableException>(async () => { await storage.ExistsAsync(documentKey, documents: true); });
+        handler.Handle = _ => throw new HttpRequestException("Fixture network error");
+        await ExpectAsync<StorageUnavailableException>(async () => { await storage.ReadAsync(documentKey, 1024, documents: true); });
+        config["Storage:Cloudinary:ApiSecret"] = "";
+        before = requests;
+        await ExpectAsync<StorageUnavailableException>(async () => { await storage.ExistsAsync(documentKey, documents: true); });
+        Check(requests == before, "Missing secret fails before network access");
+        Console.WriteLine("PASS: Cloudinary private uploads (image/video/raw), signed downloads/deletes, folders, metadata, byte limit, traversal and error mapping (fake HTTP only).");
+    }
+
     private static void Check(bool condition, string message) { if (!condition) throw new Exception(message); }
     private static async Task ExpectAsync<T>(Func<Task> action) where T : Exception
     {
