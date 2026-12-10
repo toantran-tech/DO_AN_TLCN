@@ -88,8 +88,13 @@ namespace WashGo.Application.Features.PolicyApplication.Services
             var version = command.Version?.Trim() ?? "";
             var title = command.Title?.Trim() ?? "";
             var content = command.Content?.Trim() ?? "";
+            var titleEn = command.TitleEn?.Trim() ?? "";
+            var contentEn = command.ContentEn?.Trim() ?? "";
             if (version.Length is 0 or > 20 || title.Length is 0 or > 200 || content.Length is 0 or > MaxContentLength)
                 return BadRequest<TermsPolicyDto>("Vui lòng nhập phiên bản (tối đa 20 ký tự), tiêu đề (tối đa 200 ký tự) và nội dung điều khoản.");
+            // Each version carries its own approved English text: never reuse an older version's translation.
+            if (titleEn.Length is 0 or > 200 || contentEn.Length is 0 or > MaxContentLength)
+                return BadRequest<TermsPolicyDto>("Vui lòng nhập bản tiếng Anh đã duyệt (titleEn tối đa 200 ký tự và contentEn) cho đúng phiên bản điều khoản này.");
             if (await _policies.AnyAsync(x => x.Version == version))
                 return BadRequest<TermsPolicyDto>("Phiên bản điều khoản này đã tồn tại.");
 
@@ -101,6 +106,8 @@ namespace WashGo.Application.Features.PolicyApplication.Services
                 Version = version,
                 Title = title,
                 Content = content,
+                TitleEn = titleEn,
+                ContentEn = contentEn,
                 EffectiveFrom = effectiveFrom,
                 CreatedBy = CurrentUser.Id,
                 CreatedAt = DateTime.UtcNow
@@ -150,15 +157,28 @@ namespace WashGo.Application.Features.PolicyApplication.Services
             result.ServerNow = DateTime.UtcNow;
         }
 
-        private static TermsPolicyDto ToDto(TermsPolicy p) => new()
+        private static TermsPolicyDto ToDto(TermsPolicy p)
         {
-            Id = p.Id,
-            Version = p.Version,
-            Title = p.Title,
-            Content = p.Content,
-            EffectiveFrom = p.EffectiveFrom,
-            CreatedAt = p.CreatedAt
-        };
+            // Only a translation stored on this very version is exposed; a half-filled one is treated as missing.
+            var en = string.IsNullOrWhiteSpace(p.TitleEn) || string.IsNullOrWhiteSpace(p.ContentEn)
+                ? null
+                : new TermsTextDto { Title = p.TitleEn, Content = p.ContentEn };
+            var locales = new List<string> { TermsLocales.Vi };
+            if (en != null)
+                locales.Add(TermsLocales.En);
+            return new TermsPolicyDto
+            {
+                Id = p.Id,
+                Version = p.Version,
+                Title = p.Title,
+                Content = p.Content,
+                DefaultLocale = TermsLocales.Vi,
+                AvailableLocales = locales,
+                Translations = new TermsTranslationsDto { Vi = new TermsTextDto { Title = p.Title, Content = p.Content }, En = en },
+                EffectiveFrom = p.EffectiveFrom,
+                CreatedAt = p.CreatedAt
+            };
+        }
 
         private static string? Truncate(string? value, int max) =>
             string.IsNullOrWhiteSpace(value) ? null : value.Length <= max ? value : value[..max];

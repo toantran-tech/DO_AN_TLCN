@@ -17,6 +17,9 @@ namespace WashGo.Application.Contracts.Features.PolicyContracts.Commands
         public string Version { get; set; } = string.Empty;
         public string Title { get; set; } = string.Empty;
         public string Content { get; set; } = string.Empty;
+        /// <summary>Bản tiếng Anh đã duyệt của đúng phiên bản này (bắt buộc, không lấy lại bản dịch của phiên bản khác).</summary>
+        public string TitleEn { get; set; } = string.Empty;
+        public string ContentEn { get; set; } = string.Empty;
         /// <summary>Unix giây (UTC); bỏ trống = hiệu lực ngay.</summary>
         public long? EffectiveFrom { get; set; }
     }
