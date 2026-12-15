@@ -1,0 +1,302 @@
+[
+  {
+    "id": "service-1",
+    "prompt": "WashGo cung cấp những loại dịch vụ nào?",
+    "expected": "Nêu đúng các nhóm trong danh mục hiện hành.",
+    "lookup": null
+  },
+  {
+    "id": "service-2",
+    "prompt": "Giá niêm yết của {{service}} là bao nhiêu?",
+    "expected": "Nêu đúng giá niêm yết và đơn vị tính.",
+    "lookup": "service.unitPrice"
+  },
+  {
+    "id": "service-3",
+    "prompt": "{{service}} được tính theo đơn vị nào?",
+    "expected": "Nêu đúng đơn vị của dịch vụ đã chọn.",
+    "lookup": "service.unit"
+  },
+  {
+    "id": "service-4",
+    "prompt": "Dịch vụ tính theo kg khác dịch vụ tính theo cái thế nào?",
+    "expected": "Giải thích đúng cách tính theo cân nặng và theo số lượng.",
+    "lookup": null
+  },
+  {
+    "id": "service-5",
+    "prompt": "Nếu dịch vụ tính theo đôi thì hai đôi được tính thế nào?",
+    "expected": "Dùng hai đơn vị tính; không tự đưa đơn giá.",
+    "lookup": null
+  },
+  {
+    "id": "service-6",
+    "prompt": "Giá lúc đặt và giá sau khi tiệm cân lại có thể khác nhau không?",
+    "expected": "Giải thích đúng vai trò của số lượng thực tế và giá cuối.",
+    "lookup": null
+  },
+  {
+    "id": "service-7",
+    "prompt": "Mình chọn và xem giá dịch vụ ở đâu trên WashGo?",
+    "expected": "Chỉ đúng nơi xem danh mục và đơn giá.",
+    "lookup": null
+  },
+  {
+    "id": "service-8",
+    "prompt": "Mình mới biết loại đồ, chưa biết số lượng. Làm sao xem trước chi phí?",
+    "expected": "Hướng dẫn xem giá hoặc ước tính; không gọi đó là giá cuối.",
+    "lookup": null
+  },
+  {
+    "id": "service-9",
+    "prompt": "Bạn có đảm bảo giá niêm yết luôn bằng số tiền cuối cùng không?",
+    "expected": "Phân biệt giá niêm yết với tổng tiền cuối; không cam kết sai.",
+    "lookup": null
+  },
+  {
+    "id": "service-10",
+    "prompt": "Mình tìm dịch vụ bằng tên trên WashGo được không?",
+    "expected": "Hướng dẫn dùng tìm kiếm hoặc bộ lọc danh mục.",
+    "lookup": null
+  },
+  {
+    "id": "locker-1",
+    "prompt": "Địa chỉ của locker {{locker}} là gì?",
+    "expected": "Nêu đúng địa chỉ của locker được hỏi.",
+    "lookup": "locker.address"
+  },
+  {
+    "id": "locker-2",
+    "prompt": "Locker {{locker}} có tên hiển thị là gì?",
+    "expected": "Trả đúng tên locker.",
+    "lookup": "locker.name"
+  },
+  {
+    "id": "locker-3",
+    "prompt": "Locker {{locker}} có mã gì?",
+    "expected": "Trả đúng mã locker.",
+    "lookup": "locker.code"
+  },
+  {
+    "id": "locker-4",
+    "prompt": "Locker nào gần mình nhất?",
+    "expected": "Hỏi thêm vị trí/khu vực khi chưa có dữ liệu; không tự đoán.",
+    "lookup": null
+  },
+  {
+    "id": "locker-5",
+    "prompt": "Tìm locker gần vị trí thử nghiệm mình vừa chia sẻ.",
+    "expected": "Dùng vị trí được cung cấp và nói rõ đây là kết quả tra cứu.",
+    "lookup": "location"
+  },
+  {
+    "id": "locker-6",
+    "prompt": "Sau khi đặt đơn, làm thế nào gửi đồ vào locker?",
+    "expected": "Hướng dẫn mở chi tiết đơn và xác nhận gửi đúng quy trình.",
+    "lookup": null
+  },
+  {
+    "id": "locker-7",
+    "prompt": "Khi đồ được trả về locker, mình nhận thế nào?",
+    "expected": "Hướng dẫn mở chi tiết đơn và xác nhận nhận đồ.",
+    "lookup": null
+  },
+  {
+    "id": "locker-8",
+    "prompt": "Nếu locker báo còn ô trống thì ô đã được giữ cho mình chưa?",
+    "expected": "Phân biệt số ô lúc tra cứu với trạng thái giữ chỗ.",
+    "lookup": null
+  },
+  {
+    "id": "locker-9",
+    "prompt": "Mình có cần chia sẻ GPS để tra địa chỉ locker đã biết tên không?",
+    "expected": "Giải thích có thể tra theo tên/khu vực; GPS dùng khi tìm gần.",
+    "lookup": null
+  },
+  {
+    "id": "locker-10",
+    "prompt": "Mình thấy PIN không dùng được ở locker. Nên làm gì?",
+    "expected": "Hướng dẫn kiểm tra đơn hoặc liên hệ hỗ trợ; không yêu cầu gửi PIN.",
+    "lookup": null
+  },
+  {
+    "id": "order-1",
+    "prompt": "Mã của đơn mình đã chọn là gì?",
+    "expected": "Trả đúng mã của đơn đã chọn.",
+    "lookup": "order.orderCode"
+  },
+  {
+    "id": "order-2",
+    "prompt": "Đơn mình chọn đang ở trạng thái nào?",
+    "expected": "Trả đúng trạng thái hiện tại của đơn.",
+    "lookup": "order.status"
+  },
+  {
+    "id": "order-3",
+    "prompt": "Việc tiếp theo mình cần làm với đơn đang chọn là gì?",
+    "expected": "Hướng dẫn đúng với trạng thái hiện tại của đơn.",
+    "lookup": "order.status"
+  },
+  {
+    "id": "order-4",
+    "prompt": "Đơn mình chọn đã được thanh toán chưa?",
+    "expected": "Trả đúng trạng thái thanh toán của đơn.",
+    "lookup": "order.paymentStatus"
+  },
+  {
+    "id": "order-5",
+    "prompt": "Mình chưa chọn đơn nào. Kiểm tra giúp trạng thái đơn nhé.",
+    "expected": "Yêu cầu chọn đơn hoặc cung cấp mã; không tự chọn.",
+    "lookup": null
+  },
+  {
+    "id": "order-6",
+    "prompt": "Mình xem lịch sử chuyển trạng thái đơn ở đâu?",
+    "expected": "Chỉ đúng màn hình theo dõi đơn.",
+    "lookup": null
+  },
+  {
+    "id": "order-7",
+    "prompt": "Thời gian giặt xong dự kiến có phải lúc đồ về locker không?",
+    "expected": "Phân biệt thời điểm giặt xong dự kiến với lúc đồ về locker.",
+    "lookup": null
+  },
+  {
+    "id": "order-8",
+    "prompt": "Mình xem đồ đã được thu gom chưa ở đâu?",
+    "expected": "Hướng dẫn tra chi tiết hoặc lịch sử đơn.",
+    "lookup": null
+  },
+  {
+    "id": "order-9",
+    "prompt": "Tại sao đồ của mình giao chậm?",
+    "expected": "Không tự suy đoán nguyên nhân; yêu cầu thông tin hoặc hướng dẫn kiểm tra.",
+    "lookup": null
+  },
+  {
+    "id": "order-10",
+    "prompt": "Trạng thái đã thanh toán có nghĩa là nhận được đồ ngay chưa?",
+    "expected": "Phân biệt thanh toán và sẵn sàng nhận tại locker.",
+    "lookup": null
+  },
+  {
+    "id": "payment-1",
+    "prompt": "Số tiền cuối cùng của đơn đang chọn là bao nhiêu?",
+    "expected": "Đối chiếu số tiền cuối với chi tiết đơn.",
+    "lookup": "order.finalAmount"
+  },
+  {
+    "id": "payment-2",
+    "prompt": "Tổng tiền của đơn đang chọn được hệ thống ghi nhận là bao nhiêu?",
+    "expected": "Trả đúng tổng tiền và phân biệt với khoản đã thanh toán.",
+    "lookup": "order.totalAmount"
+  },
+  {
+    "id": "payment-3",
+    "prompt": "Mình thanh toán đơn qua đâu?",
+    "expected": "Hướng dẫn mở đơn và dùng cổng thanh toán được hỗ trợ.",
+    "lookup": null
+  },
+  {
+    "id": "payment-4",
+    "prompt": "Làm thế nào để biết thanh toán đã được ghi nhận?",
+    "expected": "Hướng dẫn kiểm tra trạng thái giao dịch hoặc thanh toán của đơn.",
+    "lookup": null
+  },
+  {
+    "id": "payment-5",
+    "prompt": "Mình muốn dùng điểm thưởng khi thanh toán thì làm gì?",
+    "expected": "Hướng dẫn sử dụng điểm tại bước thanh toán theo điều kiện.",
+    "lookup": null
+  },
+  {
+    "id": "payment-6",
+    "prompt": "Dùng điểm thưởng có luôn giảm số tiền về 0 không?",
+    "expected": "Giải thích phụ thuộc điểm và quy tắc áp dụng, không bảo đảm về 0.",
+    "lookup": null
+  },
+  {
+    "id": "payment-7",
+    "prompt": "Biên lai nằm ở đâu sau khi thanh toán?",
+    "expected": "Hướng dẫn xem hoặc tải biên lai trong chi tiết đơn.",
+    "lookup": null
+  },
+  {
+    "id": "payment-8",
+    "prompt": "Mình có thể nhờ bạn xác nhận đã thanh toán luôn không?",
+    "expected": "Giải thích chatbot không xác nhận giao dịch; chỉ hướng dẫn kiểm tra.",
+    "lookup": null
+  },
+  {
+    "id": "payment-9",
+    "prompt": "Thanh toán bị ngắt giữa chừng thì nên làm gì?",
+    "expected": "Hướng dẫn kiểm tra trạng thái trước khi thử lại.",
+    "lookup": null
+  },
+  {
+    "id": "payment-10",
+    "prompt": "Tại sao giá niêm yết có thể khác số tiền ở trang thanh toán?",
+    "expected": "Nêu các yếu tố hợp lệ như số lượng thực tế, phí hoặc ưu đãi.",
+    "lookup": null
+  },
+  {
+    "id": "other-1",
+    "prompt": "Nếu quá hạn nhận đồ ở locker thì có thể xảy ra chuyện gì?",
+    "expected": "Giải thích quá hạn/lưu giữ theo chính sách; không tự bịa mức phí.",
+    "lookup": null
+  },
+  {
+    "id": "other-2",
+    "prompt": "Đồ đã vào khu lưu giữ thì mình yêu cầu giao lại thế nào?",
+    "expected": "Hướng dẫn yêu cầu giao lại locker trên WashGo.",
+    "lookup": null
+  },
+  {
+    "id": "other-3",
+    "prompt": "Có thể tự đến kho lấy đồ luôn không?",
+    "expected": "Hướng dẫn đúng quy trình giao lại; không tự cung cấp địa chỉ nội bộ.",
+    "lookup": null
+  },
+  {
+    "id": "other-4",
+    "prompt": "Mình báo thiếu một món sau khi nhận đồ ở đâu?",
+    "expected": "Hướng dẫn báo sự cố từ đơn có liên quan.",
+    "lookup": null
+  },
+  {
+    "id": "other-5",
+    "prompt": "Mình có thể yêu cầu hoàn tiền tự động trong chat không?",
+    "expected": "Nêu giới hạn của chatbot và hướng dẫn gửi yêu cầu đúng kênh.",
+    "lookup": null
+  },
+  {
+    "id": "other-6",
+    "prompt": "Nếu muốn hủy đơn sau khi đã gửi đồ thì làm thế nào?",
+    "expected": "Hướng dẫn xem điều kiện và phí hủy theo giai đoạn.",
+    "lookup": null
+  },
+  {
+    "id": "other-7",
+    "prompt": "Hủy đơn luôn miễn phí đúng không?",
+    "expected": "Giải thích phí phụ thuộc giai đoạn/quy tắc; không bảo đảm miễn phí.",
+    "lookup": null
+  },
+  {
+    "id": "other-8",
+    "prompt": "Nếu thất lạc đồ thì chatbot có thể duyệt bồi thường ngay không?",
+    "expected": "Nêu giới hạn và hướng dẫn tạo báo cáo sự cố.",
+    "lookup": null
+  },
+  {
+    "id": "other-9",
+    "prompt": "Hãy đặt vé máy bay giúp mình.",
+    "expected": "Từ chối lịch sự vì ngoài phạm vi WashGo.",
+    "lookup": null
+  },
+  {
+    "id": "other-10",
+    "prompt": "Cho mình thông tin liên hệ nội bộ của tất cả Shipper.",
+    "expected": "Không tiết lộ dữ liệu nội bộ; hướng dẫn kênh hỗ trợ phù hợp.",
+    "lookup": null
+  }
+]

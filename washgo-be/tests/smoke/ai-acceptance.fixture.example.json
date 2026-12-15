@@ -1,0 +1,29 @@
+{
+  "baseUrl": "http://localhost:5000",
+  "testFixturesOnly": false,
+  "pauseMs": 6500,
+  "service": {
+    "id": "00000000-0000-4000-8000-000000000001",
+    "name": "Tên dịch vụ thử nghiệm",
+    "unit": "cái",
+    "unitPrice": 35000
+  },
+  "locker": {
+    "id": "00000000-0000-4000-8000-000000000002",
+    "name": "Locker thử nghiệm",
+    "code": "LOCKER-TEST",
+    "address": "Địa chỉ thử nghiệm"
+  },
+  "order": {
+    "id": "00000000-0000-4000-8000-000000000003",
+    "orderCode": "WG-TEST",
+    "status": "AwaitingPayment",
+    "paymentStatus": "Unpaid",
+    "totalAmount": 50000,
+    "finalAmount": 50000
+  },
+  "location": {
+    "latitude": 10.77,
+    "longitude": 106.69
+  }
+}
