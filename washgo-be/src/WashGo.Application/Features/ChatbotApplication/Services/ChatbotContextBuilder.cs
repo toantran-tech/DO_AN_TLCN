@@ -32,7 +32,7 @@ public class ChatbotContextBuilder(ICustomerCatalogAppService catalog, IPolicyAp
     public async Task<ChatToolResult> ExecuteAsync(Guid owner, string name, JsonObject args, ChatContextCommand? context)
     {
         var cards = new List<ChatCardDto>();
-        var sources = new List<ChatSourceDto> { Source("washgo-guide", "Hướng dẫn WashGo", ChatbotKnowledge.Version) };
+        var sources = new List<ChatSourceDto> { GuideSource() };
         object data;
         switch (name)
         {
@@ -94,13 +94,16 @@ public class ChatbotContextBuilder(ICustomerCatalogAppService catalog, IPolicyAp
                 var storageDue = OverdueFeeCalculator.GetTotalStorageDue(rawOrder, DateTime.UtcNow, applied);
                 // Explicit allowlist: never serialize the detail DTO itself (it includes customer access codes).
                 cards.Add(Card("Order", order.Id, order.OrderCode, new { order.OrderCode, status = order.Status.ToString(), paymentStatus = order.PaymentStatus.ToString(),
+                    statusLabel = ChatServerAnswers.StatusLabel(order.Status.ToString()), paymentStatusLabel = ChatServerAnswers.PaymentLabel(order.PaymentStatus.ToString()),
                     order.TotalAmount, order.FinalAmount, order.DiscountAmount, order.WeightSurchargeAmount, order.ActualWeightKg,
                     order.PredictedFinishAt, order.PredictionSource, order.PredictionStatus, order.PredictionUpdatedAt,
                     order.DepositDeadline, order.PickupDeadline, order.PaymentDeadline, order.MovedToStorageAt, order.CancelFeeAmount,
                     order.CancellationFeeOutstanding, order.CancellationRefundAmount, totalStorageDue = storageDue,
                     storagePaid = order.StorageFeeTotal, storageOutstanding = Math.Max(0, storageDue - order.StorageFeeTotal),
                     nextStep = NextStep(rawOrder, storageDue),
-                    etaMeaning = "Giặt xong/chờ thanh toán; không phải lúc đồ về locker", observedAt = DateTime.UtcNow }));
+                    etaMeaning = "Giặt xong/chờ thanh toán; không phải lúc đồ về locker",
+                    amountMeaning = "totalAmount: tổng tiền dịch vụ theo số lượng; finalAmount: số tiền cuối = tổng tiền dịch vụ + phụ phí cân nặng - giảm giá; paymentStatus: đã ghi nhận thanh toán hay chưa, không phải số tiền",
+                    observedAt = DateTime.UtcNow }));
                 var quote = await orderService.GetCancellationQuoteAsync(order.Id);
                 sources.Add(Source("my-order", "Chi tiết và báo phí đơn của bạn", rawOrder.OperationalPolicyBasis));
                 data = new { order = cards[0], cancellationQuote = quote.Succeeded ? quote.Data : null,
@@ -164,6 +167,7 @@ public class ChatbotContextBuilder(ICustomerCatalogAppService catalog, IPolicyAp
         WashOrderStatus.Completed => "Xem biên lai, đánh giá hoặc báo sự cố nếu còn trong điều kiện cho phép.",
         _ => "Theo dõi tiến độ trong chi tiết đơn; chưa cần thực hiện thanh toán hoặc nhận đồ khi chưa đến bước."
     };
+    public static ChatSourceDto GuideSource() => Source("washgo-guide", "Hướng dẫn WashGo", ChatbotKnowledge.Version);
     private static ChatCardDto Card(string type, Guid id, string title, object value) => new() { Type = type, Id = id, Title = title, Data = ChatbotJson.Element(value) };
     private static ChatSourceDto Source(string code, string title, string? version = null) => new() { Code = code, Title = title, Version = version, RetrievedAt = DateTime.UtcNow };
     private static string? Short(string? value, int count) => value?[..Math.Min(value.Length, count)];
