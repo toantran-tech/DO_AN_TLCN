@@ -35,10 +35,32 @@ public static class GeminiContractChecks
                 if (status == HttpStatusCode.OK || error.Code != expected) throw;
             }
         }
-        Console.WriteLine("PASS: Gemini HTTP header/body/parser/error contract and signed cursors (no network).");
+        // Retry metadata: Retry-After header, google.rpc.RetryInfo body, and non-retryable request errors.
+        foreach (var (status, header, body, transient, wait) in new (HttpStatusCode, string?, string?, bool, double?)[]
+        {
+            (HttpStatusCode.ServiceUnavailable, "2", null, true, 2),
+            (HttpStatusCode.TooManyRequests, null, """{"error":{"code":429,"details":[{"@type":"type.googleapis.com/google.rpc.RetryInfo","retryDelay":"7s"}]}}""", true, 7),
+            (HttpStatusCode.InternalServerError, null, "not json", true, null),
+            (HttpStatusCode.BadRequest, null, null, false, null)
+        })
+        {
+            using var handler = new ContractHandler(status, header, body);
+            try
+            {
+                await new GeminiChatModelClient(new HttpClient(handler), options).GenerateAsync(
+                    new JsonArray(new JsonObject { ["role"] = "user", ["parts"] = new JsonArray(new JsonObject { ["text"] = "test" }) }), false, CancellationToken.None);
+                throw new Exception($"HTTP {(int)status} should fail.");
+            }
+            catch (ChatbotException error)
+            {
+                if (error.Transient != transient || error.RetryAfter?.TotalSeconds != wait || error.ProviderStatus != (int)status)
+                    throw new Exception($"Retry metadata wrong for HTTP {(int)status}.");
+            }
+        }
+        Console.WriteLine("PASS: Gemini HTTP header/body/parser/error/retry contract and signed cursors (no network).");
     }
 
-    private sealed class ContractHandler(HttpStatusCode status) : HttpMessageHandler
+    private sealed class ContractHandler(HttpStatusCode status, string? retryAfter = null, string? errorBody = null) : HttpMessageHandler
     {
         protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
         {
@@ -46,7 +68,9 @@ public static class GeminiContractChecks
                 !request.Headers.TryGetValues("x-goog-api-key", out var key) || key.Single() != "contract-test-key") throw new Exception("Gemini auth leaked into URL or target is wrong.");
             var json = JsonNode.Parse(await request.Content!.ReadAsStringAsync(cancellationToken))!;
             if (json["systemInstruction"] == null || json["tools"] == null || json["toolConfig"]?["functionCallingConfig"]?["mode"]?.GetValue<string>() != "NONE") throw new Exception("Gemini body shape is wrong.");
-            return new(status) { Content = new StringContent("""{"candidates":[{"finishReason":"STOP","content":{"role":"model","parts":[{"text":"contract reply"}]}}],"usageMetadata":{"totalTokenCount":17}}""", Encoding.UTF8, "application/json") };
+            var response = new HttpResponseMessage(status) { Content = new StringContent(errorBody ?? """{"candidates":[{"finishReason":"STOP","content":{"role":"model","parts":[{"text":"contract reply"}]}}],"usageMetadata":{"totalTokenCount":17}}""", Encoding.UTF8, "application/json") };
+            if (retryAfter != null) response.Headers.TryAddWithoutValidation("Retry-After", retryAfter);
+            return response;
         }
     }
 }

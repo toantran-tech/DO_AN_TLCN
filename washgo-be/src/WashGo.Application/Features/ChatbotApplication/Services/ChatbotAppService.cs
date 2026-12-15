@@ -1,4 +1,6 @@
+using System.Diagnostics;
 using System.Net;
+using Microsoft.Extensions.Logging;
 using System.Security.Cryptography;
 using System.Text.RegularExpressions;
 using Volo.Abp.Auditing;
@@ -134,16 +136,25 @@ public class ChatbotAppService(IChatConversationRepository conversations, IRepos
         // No DB transaction spans Gemini or its read tools. The coordinator uses independent short read scopes.
         ChatTurnResultDto result;
         string? model = null; int? tokens = null;
+        var timer = Stopwatch.StartNew();
         try
         {
-            using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(options.TimeoutSeconds));
-            var generated = await coordinator.AnswerAsync(owner, id, text, command.Context, timeout.Token);
+            var budget = TimeSpan.FromSeconds(options.TimeoutSeconds);
+            using var timeout = new CancellationTokenSource(budget);
+            var generated = await coordinator.AnswerAsync(owner, id, messageId, text, command.Context, DateTime.UtcNow + budget, timeout.Token);
             model = generated.Model; tokens = generated.TotalTokens;
             result = new() { Answer = generated.Answer, Sources = generated.Sources, Cards = generated.Cards, Status = ChatTurnStatus.Completed };
         }
         catch (ChatbotException e) { result = new() { Status = ChatTurnStatus.Failed, ErrorCode = e.Code }; }
         catch (OperationCanceledException) { result = new() { Status = ChatTurnStatus.Failed, ErrorCode = "AiTimeout" }; }
-        catch (Exception) { result = new() { Status = ChatTurnStatus.Failed, ErrorCode = "AiUnavailable" }; }
+        catch (Exception e)
+        {
+            Logger.LogError(e, "Chatbot turn {ChatTurnId} failed with an unexpected error", messageId);
+            result = new() { Status = ChatTurnStatus.Failed, ErrorCode = "AiUnavailable" };
+        }
+        // Correlation ID, normalized code and duration only; never the question, answer or customer data.
+        Logger.LogInformation("Chatbot turn {ChatTurnId} finished {ChatOutcome} via {ChatModel} in {DurationMs}ms",
+            messageId, result.Status == ChatTurnStatus.Completed ? "Completed" : result.ErrorCode, model, timer.ElapsedMilliseconds);
 
         using (var uow = UnitOfWorkManager.Begin(requiresNew: true, isTransactional: true))
         {

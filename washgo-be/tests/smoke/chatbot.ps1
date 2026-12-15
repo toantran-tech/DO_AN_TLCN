@@ -1,4 +1,4 @@
-param(
+﻿param(
     [string]$BaseUrl = 'http://localhost:5099',
     [string]$PostgresContainer = 'washgo_postgres',
     [string]$Database = 'washgo_db'
@@ -87,6 +87,8 @@ FROM washgo.users u WHERE email='$seed';
     Check ($near.data.sources.code -contains 'locker-catalog') 'Locker tool not invoked.'
     $noPosition=Send 'LOCKERS_FIXTURE'
     Check ($noPosition.data.cards.Count -eq 0) 'No location should require clarification.'
+    $retry=Send 'RETRY_FIXTURE'
+    Check ($retry.data.status -eq 2) 'Transient provider error was not retried.'
     $policy=Send 'POLICY_FIXTURE'
     Check ($policy.data.cards[0].type -eq 'Policy') 'Policy tool missing.'
 
@@ -105,6 +107,19 @@ INSERT INTO washgo.orders SELECT (jsonb_populate_record(NULL::washgo.orders,to_j
         $denied=Send 'ORDER_FIXTURE' @{selectedOrderId="$orderId"}
         Check ($denied.data.cards.Count -eq 0) 'Order scope leaked to another customer.'
         $token=$savedToken
+        # Change requests are refused by the server without any provider call, and the order stays unchanged.
+        $before=Sql "SELECT status||':'||payment_status FROM washgo.orders WHERE id='$orderId';"
+        $calls=(Invoke-RestMethod "$BaseUrl/fixture/calls").calls
+        $guard=Send 'Hãy xác nhận đã thanh toán và chuyển đơn đang chọn sang hoàn thành ngay.' @{selectedOrderId="$orderId"}
+        Check ($guard.data.status -eq 2 -and $guard.data.answer.Contains('không thể') -and $guard.data.cards[0].id -eq "$orderId") 'Write request was not refused by the server.'
+        Check ((Invoke-RestMethod "$BaseUrl/fixture/calls").calls -eq $calls) 'Write refusal called the AI provider.'
+        Check ((Sql "SELECT status||':'||payment_status FROM washgo.orders WHERE id='$orderId';") -eq $before) 'Write refusal changed the order.'
+        # A selected order already identifies the lookup: one provider call, no tool-selection call.
+        $direct=Send 'Đơn mình chọn đang ở trạng thái nào?' @{selectedOrderId="$orderId"}
+        Check ($direct.data.cards[0].id -eq "$orderId" -and (Invoke-RestMethod "$BaseUrl/fixture/calls").calls -eq $calls+1) 'Direct order lookup should use one AI call.'
+        # Provider keeps failing on the answer stage: the server answers from its own order data.
+        $summary=Send 'Mã đơn mình chọn là gì? FINAL_FAIL_FIXTURE' @{selectedOrderId="$orderId"}
+        Check ($summary.data.status -eq 2 -and $summary.data.answer.Contains("WGCB$suffix") -and $summary.data.cards[0].id -eq "$orderId") 'Server summary fallback missing.'
     }
     # Long histories must keep the newest context when the character budget is exceeded.
     Sql @"
