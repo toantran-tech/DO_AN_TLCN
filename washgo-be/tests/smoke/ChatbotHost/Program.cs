@@ -12,6 +12,8 @@ await GeminiContractChecks.RunAsync();
 var sourceRoot = new DirectoryInfo(AppContext.BaseDirectory);
 while (sourceRoot != null && !File.Exists(Path.Combine(sourceRoot.FullName, "WashGo.HttpApi.Host", "appsettings.json"))) sourceRoot = sourceRoot.Parent;
 if (sourceRoot == null) throw new InvalidOperationException("Run fixture host from the source checkout.");
+ChatRoutingChecks.Run(Path.Combine(sourceRoot.FullName, "tests", "smoke"));
+if (args.Contains("--checks-only")) return;
 var builder = WebApplication.CreateBuilder(new WebApplicationOptions
 {
     Args = args, ContentRootPath = Path.Combine(sourceRoot.FullName, "WashGo.HttpApi.Host"), EnvironmentName = "Development"
