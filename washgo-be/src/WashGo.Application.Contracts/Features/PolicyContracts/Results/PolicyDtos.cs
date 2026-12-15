@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 
 namespace WashGo.Application.Contracts.Features.PolicyContracts.Results
 {
@@ -6,10 +7,36 @@ namespace WashGo.Application.Contracts.Features.PolicyContracts.Results
     {
         public Guid Id { get; set; }
         public string Version { get; set; } = string.Empty;
+        /// <summary>Tiêu đề/nội dung gốc tiếng Việt của phiên bản (giữ nguyên để tương thích client cũ).</summary>
         public string Title { get; set; } = string.Empty;
         public string Content { get; set; } = string.Empty;
+        /// <summary>Ngôn ngữ của <see cref="Title"/>/<see cref="Content"/> và ngôn ngữ dự phòng khi thiếu bản dịch.</summary>
+        public string DefaultLocale { get; set; } = TermsLocales.Vi;
+        /// <summary>Các ngôn ngữ có văn bản đã duyệt cho đúng phiên bản này, ví dụ ["vi","en"].</summary>
+        public List<string> AvailableLocales { get; set; } = new();
+        public TermsTranslationsDto Translations { get; set; } = new();
         public DateTime EffectiveFrom { get; set; }
         public DateTime CreatedAt { get; set; }
+    }
+
+    public static class TermsLocales
+    {
+        public const string Vi = "vi";
+        public const string En = "en";
+    }
+
+    /// <summary>Văn bản đã duyệt theo ngôn ngữ, cùng một phiên bản điều khoản.</summary>
+    public class TermsTranslationsDto
+    {
+        public TermsTextDto Vi { get; set; } = new();
+        /// <summary>Null khi phiên bản chưa có bản tiếng Anh được duyệt; client hiển thị <c>vi</c>.</summary>
+        public TermsTextDto? En { get; set; }
+    }
+
+    public class TermsTextDto
+    {
+        public string Title { get; set; } = string.Empty;
+        public string Content { get; set; } = string.Empty;
     }
 
     /// <summary>Quy định đang áp dụng, lấy từ cài đặt hệ thống (UC 3.9) tại thời điểm gọi.</summary>

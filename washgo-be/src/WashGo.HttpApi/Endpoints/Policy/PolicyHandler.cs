@@ -18,7 +18,7 @@ namespace WashGo.HttpApi.Endpoints.Policy
                 (await svc.GetCurrentAsync()).CustomResult())
                 .AllowAnonymous()
                 .WithName("Điều khoản và quy định hiện hành")
-                .WithSummary("Công khai: phiên bản điều khoản, nội dung, ngày hiệu lực và quy định đang áp dụng (hạn gửi đồ, % phí hủy, phí quá hạn/lưu kho, bồi thường).")
+                .WithSummary("Công khai: phiên bản điều khoản, nội dung, ngày hiệu lực và quy định đang áp dụng (hạn gửi đồ, % phí hủy, phí quá hạn/lưu kho, bồi thường). terms.translations.vi/en là văn bản đã duyệt của cùng phiên bản; en = null khi phiên bản chưa có bản tiếng Anh (availableLocales cho biết ngôn ngữ có sẵn, mặc định vi).")
                 .WithOpenApi();
 
             group.MapGet("/customer", async (IPolicyAppService svc) =>
@@ -49,7 +49,7 @@ namespace WashGo.HttpApi.Endpoints.Policy
                 (await svc.PublishAsync(command)).CustomResult())
                 .RequireAuthorization("AdminOnly")
                 .WithName("Phát hành điều khoản mới")
-                .WithSummary("Admin phát hành phiên bản mới (version, title, content, effectiveFrom Unix giây); Customer phải đồng ý lại khi có hiệu lực.")
+                .WithSummary("Admin phát hành phiên bản mới (version, title, content, titleEn, contentEn bắt buộc, effectiveFrom Unix giây); hai bản vi/en thuộc cùng phiên bản. Customer phải đồng ý lại khi có hiệu lực.")
                 .WithOpenApi();
         }
     }

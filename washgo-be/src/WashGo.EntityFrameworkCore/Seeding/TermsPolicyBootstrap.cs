@@ -49,6 +49,8 @@ namespace WashGo.EntityFrameworkCore.Seeding
                 Version = version,
                 Title = TermsPolicy.DefaultTitle,
                 Content = TermsPolicy.DefaultContent,
+                TitleEn = TermsPolicy.DefaultTitleEn,
+                ContentEn = TermsPolicy.DefaultContentEn,
                 EffectiveFrom = versions.Count == 0 ? TermsPolicy.DefaultEffectiveFrom : now,
                 CreatedAt = now
             }, autoSave: true);
