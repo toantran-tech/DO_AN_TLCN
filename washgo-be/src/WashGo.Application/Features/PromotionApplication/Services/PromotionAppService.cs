@@ -80,7 +80,7 @@ namespace WashGo.Application.Features.PromotionApplication.Services
                     from user in relatedUsers.DefaultIfEmpty()
                     where usage.PromotionId == id && !usage.IsDeleted
                     select new PromotionUsageDto { Id = usage.Id, OrderId = usage.OrderId, OrderCode = order == null ? null : order.OrderCode,
-                        CustomerId = usage.CustomerId, CustomerName = user == null ? null : user.FullName,
+                        CustomerId = usage.CustomerId, CustomerName = user == null ? null : user.FullName, CustomerAvatarUrl = user == null ? null : user.Avatar,
                         OrderAmount = usage.OrderAmount, DiscountAmount = usage.DiscountAmount, UsedAt = usage.UsedAt,
                         IsReverted = usage.IsReverted, RevertedAt = usage.RevertedAt };
             if (query.OrderId.HasValue) q = q.Where(x => x.OrderId == query.OrderId);

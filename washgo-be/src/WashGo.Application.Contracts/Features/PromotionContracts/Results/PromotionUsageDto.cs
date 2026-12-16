@@ -7,6 +7,7 @@ public class PromotionUsageDto
     public string? OrderCode { get; set; }
     public Guid CustomerId { get; set; }
     public string? CustomerName { get; set; }
+    public string? CustomerAvatarUrl { get; set; }
     public decimal OrderAmount { get; set; }
     public decimal DiscountAmount { get; set; }
     public DateTime UsedAt { get; set; }
