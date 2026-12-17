@@ -15,6 +15,9 @@ public static class ChatServerAnswers
     public const string RuleModel = "washgo-rule";
     public const string SummaryModel = "washgo-server-summary";
 
+    /// <summary>Order-status question with no selected order and no order code.</summary>
+    public const string ChooseOrder = "Bạn chưa chọn đơn nên mình chưa tra được trạng thái. Hãy mở chi tiết đơn cần hỏi, bật Dùng đơn đang xem trong khung chat rồi hỏi lại, hoặc gửi cho mình mã đơn của bạn. Khi đó mình sẽ tra trạng thái, thanh toán và bước tiếp theo của đơn.";
+
     private static readonly NumberFormatInfo Money = new() { NumberGroupSeparator = ".", NumberDecimalSeparator = ",", NumberGroupSizes = [3] };
 
     private static readonly Dictionary<string, string> Statuses = new()

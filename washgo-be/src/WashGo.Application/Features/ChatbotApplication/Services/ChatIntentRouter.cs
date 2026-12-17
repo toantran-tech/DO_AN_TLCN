@@ -8,8 +8,9 @@ public enum ChatWriteAction { Payment, Cancel, Refund, Status, Unlock }
 
 /// <summary>
 /// Server-side routing that runs before Gemini. It only narrows clear cases: requests to change data get a fixed
-/// refusal without any provider call, and lookups that already carry a selected order or shared position skip the
-/// tool-selection call. Everything else still goes through Gemini tool selection.
+/// refusal without any provider call, order-status checks without a selected order get a fixed prompt to choose one,
+/// and lookups that already carry a selected order or shared position skip the tool-selection call. Everything else
+/// still goes through Gemini tool selection.
 /// </summary>
 public static class ChatIntentRouter
 {
@@ -39,6 +40,11 @@ public static class ChatIntentRouter
         Flags, TimeSpan.FromMilliseconds(200));
     private static readonly Regex PolicyTopic = new(@"(chính\s+sách|điều\s+khoản|quy\s+định|bồi\s+thường)", Flags, TimeSpan.FromMilliseconds(200));
     private static readonly Regex NearbyLocker = new(@"\b(gần|quanh|xung\s+quanh|vị\s+trí)\b", Flags, TimeSpan.FromMilliseconds(200));
+    // "Kiểm tra (giúp) trạng thái đơn", "đơn của mình tới đâu rồi": a lookup that needs one specific order.
+    private static readonly Regex OrderCheck = new(
+        @"((kiểm\s+tra|tra\s+cứu|tra|xem|check)\s+(giúp\s+|hộ\s+|dùm\s+|giùm\s+)?(mình\s+|tôi\s+|em\s+)?(trạng\s+thái|tình\s+trạng|tiến\s+độ)\s+(của\s+)?đơn|đơn\s+(của\s+)?(mình|tôi|em)\s+(đang\s+)?(ở\s+trạng\s+thái\s+nào|tới\s+đâu|đến\s+đâu))",
+        Flags, TimeSpan.FromMilliseconds(200));
+    private static readonly Regex OrderCode = new(@"\bWG\d{6,}\b", Flags, TimeSpan.FromMilliseconds(200));
 
     /// <summary>Returns the write actions requested from the assistant, or an empty list for ordinary questions.</summary>
     public static IReadOnlyList<ChatWriteAction> WriteRequest(string text)
@@ -61,5 +67,18 @@ public static class ChatIntentRouter
             return null;
         }
         catch (RegexMatchTimeoutException) { return null; }
+    }
+
+    /// <summary>
+    /// True when the customer asks about the status of "their order" without selecting one or giving an order code.
+    /// The order tool could only ask them to choose, so the server answers that without any provider call.
+    /// </summary>
+    public static bool NeedsOrderSelection(string text, ChatContextCommand? context)
+    {
+        try
+        {
+            return context?.SelectedOrderId == null && OrderCheck.IsMatch(text) && !OrderCode.IsMatch(text) && !HowTo.IsMatch(text);
+        }
+        catch (RegexMatchTimeoutException) { return false; }
     }
 }
