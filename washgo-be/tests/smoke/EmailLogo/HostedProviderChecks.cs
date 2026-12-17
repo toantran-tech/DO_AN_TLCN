@@ -253,6 +253,19 @@ internal static class HostedProviderChecks
         using (var proxy = new MemoryStream())
             Check(await storage.CopyUploadToAsync(uploadKey, proxy, 1024, CancellationToken.None) && proxy.ToArray().SequenceEqual(payload), "Media proxy stream");
         await ExpectAsync<IOException>(async () => { await storage.ReadAsync(uploadKey, 1); });
+        var beforeLink = requests;
+        var link = new Uri(storage.DirectUploadLink(uploadKey, TimeSpan.FromHours(1))!);
+        var linkValues = link.Query.TrimStart('?').Split('&').Select(x => x.Split('=', 2)).ToDictionary(x => x[0], x => Uri.UnescapeDataString(x[1]));
+        Check(requests == beforeLink, "Direct media link is built without network access");
+        Check(link.Scheme == "https" && link.Host == "api.cloudinary.com" && link.AbsolutePath == "/v1_1/fixture-cloud/image/download", "Direct media link uses the signed download API");
+        Signed(linkValues, "Direct media link");
+        Check(linkValues["public_id"] == $"washgo/uploads/{owner}/{file}" && linkValues["format"] == "png", "Direct media link targets the upload");
+        Check(long.TryParse(linkValues["expires_at"], out var expires) &&
+              Math.Abs(expires - DateTimeOffset.UtcNow.AddHours(1).ToUnixTimeSeconds()) <= 5, "Direct media link expires after the requested lifetime");
+        Check(!link.OriginalString.Contains(secret), "Direct media link never carries the API secret");
+        await ExpectAsync<ArgumentException>(() => Task.FromResult(storage.DirectUploadLink(documentKey, TimeSpan.FromHours(1))));
+        var local = new ObjectStorage(new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?> { ["Storage:Provider"] = "Local" }).Build(), new StubFactory(handler));
+        Check(local.DirectUploadLink(uploadKey, TimeSpan.FromHours(1)) == null, "Local uploads keep streaming through the API host");
         using (var document = new MemoryStream(payload))
             await storage.PutAsync(documentKey, document, "application/pdf", documents: true);
         Check(assets.ContainsKey($"raw:washgo/documents/{documentKey}"), "Private documents are raw assets in their own folder");
@@ -277,7 +290,7 @@ internal static class HostedProviderChecks
         before = requests;
         await ExpectAsync<StorageUnavailableException>(async () => { await storage.ExistsAsync(documentKey, documents: true); });
         Check(requests == before, "Missing secret fails before network access");
-        Console.WriteLine("PASS: Cloudinary private uploads (image/video/raw), signed downloads/deletes, folders, metadata, byte limit, traversal and error mapping (fake HTTP only).");
+        Console.WriteLine("PASS: Cloudinary private uploads (image/video/raw), signed downloads/deletes, direct media links, folders, metadata, byte limit, traversal and error mapping (fake HTTP only).");
     }
 
     private static void Check(bool condition, string message) { if (!condition) throw new Exception(message); }
