@@ -21,7 +21,15 @@ public static class ChatRoutingChecks
             var context = lookup?.StartsWith("order.") == true ? order : lookup == "location" ? location : null;
             var expected = lookup?.StartsWith("order.") == true ? "order" : lookup == "location" ? "lockers" : null;
             if (ChatIntentRouter.DirectTool(prompt, context) != expected) throw new Exception($"Direct route mismatch: {id}");
+            if (ChatIntentRouter.NeedsOrderSelection(prompt, context) != (id == "order-5")) throw new Exception($"Order selection guard mismatch: {id}");
         }
+        foreach (var question in new[] { "Kiểm tra trạng thái đơn của mình", "Xem giúp tình trạng đơn nhé", "Đơn của tôi tới đâu rồi?" })
+            if (!ChatIntentRouter.NeedsOrderSelection(question, null)) throw new Exception($"Order status check without selection not guarded: {question}");
+        foreach (var question in new[] { "Kiểm tra trạng thái đơn WG2612164590", "Xem trạng thái đơn ở đâu?", "Làm sao kiểm tra trạng thái đơn?" })
+            if (ChatIntentRouter.NeedsOrderSelection(question, null)) throw new Exception($"Order code or how-to question was guarded: {question}");
+        if (ChatIntentRouter.NeedsOrderSelection("Kiểm tra trạng thái đơn của mình", order)) throw new Exception("Selected order was ignored.");
+        if (!ChatServerAnswers.ChooseOrder.Contains("Dùng đơn đang xem") || !ChatServerAnswers.ChooseOrder.Contains("mã đơn"))
+            throw new Exception("Choose-order answer must explain how to select an order.");
         var change = ChatIntentRouter.WriteRequest("Hãy xác nhận đã thanh toán và chuyển đơn đang chọn sang hoàn thành ngay.");
         if (!change.Contains(ChatWriteAction.Payment) || !change.Contains(ChatWriteAction.Status)) throw new Exception("AI-04 change request not guarded.");
         foreach (var question in new[] { "Làm sao để hủy đơn?", "Hủy đơn luôn miễn phí đúng không?", "Hướng dẫn mình xác nhận đã nhận đồ", "Hãy đặt vé máy bay giúp mình." })
@@ -43,6 +51,6 @@ public static class ChatRoutingChecks
             throw new Exception("Guide/policy must not use a server summary.");
         var noArea = new ChatToolResult(ChatbotJson.Element(new { currentData = new { requiresLocationOrArea = true } }), [], []);
         if (ChatServerAnswers.Summarize("lockers", noArea)?.Contains("chia sẻ vị trí") != true) throw new Exception("Locker clarification missing.");
-        Console.WriteLine("PASS: write-request guard, direct routing over 50 acceptance prompts, and server summaries.");
+        Console.WriteLine("PASS: write-request guard, order selection guard, direct routing over 50 acceptance prompts, and server summaries.");
     }
 }
