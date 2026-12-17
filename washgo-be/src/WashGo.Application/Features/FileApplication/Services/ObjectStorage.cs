@@ -228,6 +228,17 @@ public sealed class ObjectStorage(IConfiguration configuration, IHttpClientFacto
         EnsureSuccess(response);
     }
 
+    /// <summary>
+    /// Signed Cloudinary link that lets the browser download an upload directly, valid for <paramref name="lifetime"/>;
+    /// null for providers whose uploads are still streamed through the API host (Local, Supabase).
+    /// </summary>
+    /// <exception cref="StorageUnavailableException">Cloudinary settings are missing or invalid.</exception>
+    public string? DirectUploadLink(string key, TimeSpan lifetime)
+    {
+        ValidateKey(key, documents: false);
+        return IsCloudinary ? Cloudinary.MediaLink(key, DateTimeOffset.UtcNow + lifetime) : null;
+    }
+
     public async Task<bool> CopyUploadToAsync(string key, Stream destination, long maxBytes, CancellationToken cancellationToken)
     {
         ValidateKey(key, documents: false);
