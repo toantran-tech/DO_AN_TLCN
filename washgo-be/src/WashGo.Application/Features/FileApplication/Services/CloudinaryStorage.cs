@@ -11,8 +11,9 @@ namespace WashGo.Application.Features.FileApplication.Services;
 
 /// <summary>
 /// Cloudinary adapter behind <see cref="ObjectStorage"/> (Storage:Provider = Cloudinary). Every asset is uploaded with
-/// delivery type "private": nothing is reachable through a public Cloudinary URL, the API secret never leaves the backend,
-/// and reads go through signed API calls proxied by the existing /uploads and document routes. Images and videos keep
+/// delivery type "private": nothing is reachable through a public Cloudinary URL and the API secret never leaves the backend.
+/// The /uploads route redirects browsers to a short-lived signed download link (<see cref="MediaLink"/>), so media bytes
+/// do not pass through the API host; document routes still proxy signed API reads. Images and videos keep
 /// their Cloudinary resource type (size limits of the plan apply per type); private documents are raw assets in a
 /// separate folder. Object keys stay the same as for Local/Supabase, so stored URLs do not change.
 /// </summary>
@@ -136,16 +137,29 @@ internal sealed class CloudinaryStorage(IConfiguration configuration, IHttpClien
     }
 
     // Signed "private download" API: returns the original bytes of a private asset (404 when missing).
-    private async Task<HttpResponseMessage> DownloadAsync(string key, bool documents, CancellationToken cancellationToken)
+    private string DownloadUrl(string key, bool documents, DateTimeOffset? expiresAt)
     {
         var s = Settings();
         var (resourceType, publicId, format) = Asset(s.Folder, key, documents);
         var parameters = new Dictionary<string, string> { ["public_id"] = publicId, ["type"] = DeliveryType };
         if (format != null) parameters["format"] = format;
+        if (expiresAt != null) parameters["expires_at"] = expiresAt.Value.ToUnixTimeSeconds().ToString();
         var query = string.Join("&", Signed(parameters).Select(p => $"{p.Key}={Uri.EscapeDataString(p.Value)}"));
-        using var request = new HttpRequestMessage(HttpMethod.Get, $"{ApiBase}{s.Cloud}/{resourceType}/download?{query}");
+        return $"{ApiBase}{s.Cloud}/{resourceType}/download?{query}";
+    }
+
+    private async Task<HttpResponseMessage> DownloadAsync(string key, bool documents, CancellationToken cancellationToken)
+    {
+        using var request = new HttpRequestMessage(HttpMethod.Get, DownloadUrl(key, documents, null));
         return await SendAsync(request, cancellationToken, HttpCompletionOption.ResponseHeadersRead);
     }
+
+    /// <summary>
+    /// Time-limited signed link to an uploaded image or video that the browser opens itself, so the media bytes go from
+    /// Cloudinary to the viewer instead of through the API host. It carries the API key and a signature, never the secret,
+    /// and stops working at <paramref name="expiresAt"/>. Private documents never get such a link.
+    /// </summary>
+    public string MediaLink(string key, DateTimeOffset expiresAt) => DownloadUrl(key, documents: false, expiresAt);
 
     public async Task<byte[]?> ReadAsync(string key, long maxBytes, bool documents, CancellationToken cancellationToken)
     {

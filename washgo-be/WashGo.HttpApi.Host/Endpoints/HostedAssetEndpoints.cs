@@ -12,6 +12,10 @@ namespace WashGo.HttpApi.Host.Endpoints;
 public static class HostedAssetEndpoints
 {
     private static readonly Regex FileName = new(@"^[0-9a-f]{32}\.(jpg|png|webp|mp4|webm|mov)\z");
+    /// <summary>How long a signed Cloudinary media link stays valid.</summary>
+    private static readonly TimeSpan DirectLinkLifetime = TimeSpan.FromHours(1);
+    /// <summary>How long browsers may reuse the redirect to that link; well under the lifetime so a cached link never expires mid-view.</summary>
+    private static readonly TimeSpan DirectLinkCache = TimeSpan.FromMinutes(10);
 
     public static void Map(IEndpointRouteBuilder app)
     {
@@ -39,6 +43,17 @@ public static class HostedAssetEndpoints
         {
             if (!storage.IsCloud || !Guid.TryParseExact(owner, "N", out _) || owner != owner.ToLowerInvariant() || !FileName.IsMatch(file))
             { context.Response.StatusCode = 404; return; }
+            string? direct;
+            try { direct = storage.DirectUploadLink(owner + "/" + file, DirectLinkLifetime); }
+            catch (StorageUnavailableException) { context.Response.StatusCode = 503; return; }
+            if (direct != null)
+            {
+                // The browser downloads the bytes from Cloudinary; this host only answers the small redirect. Caching
+                // the redirect for less than the link lifetime lets repeat views reuse a still-valid link.
+                context.Response.Headers.CacheControl = $"private, max-age={(int)DirectLinkCache.TotalSeconds}";
+                context.Response.Redirect(direct);
+                return;
+            }
             var extension = Path.GetExtension(file);
             context.Response.ContentType = extension switch
             {
@@ -68,6 +83,6 @@ public static class HostedAssetEndpoints
                 if (context.Response.HasStarted) context.Abort();
                 else context.Response.StatusCode = 503;
             }
-        }).AllowAnonymous().ExcludeFromDescription().WithSummary("Đọc ảnh/video qua storage; giữ URL upload hiện hành.");
+        }).AllowAnonymous().ExcludeFromDescription().WithSummary("Ảnh/video: Cloudinary chuyển hướng sang link ký tạm thời; provider khác đọc qua storage. Giữ URL upload hiện hành.");
     }
 }
