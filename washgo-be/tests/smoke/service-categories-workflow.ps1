@@ -70,10 +70,11 @@ try {
     $operation=(Call-Api Get "/admin/service-categories/operations/$($batch.operationId)" $null $admin).data
     Check (@($operation.items).Count -eq 2) 'Operation recovery omitted batch items.'
     $readId=Sql "SELECT n.id FROM washgo.notifications n JOIN washgo.order_status_history h ON h.id=n.event_id WHERE h.order_id='$orderId' AND n.user_id='$($sessions.Admin.user.id)' LIMIT 1;"
-    # Simulate a durable retry after a read. Worker must suppress it, never recreate inbox.
+    # Simulate a durable retry written outside the API (no commit signal). The worker recovers it from the
+    # table at its idle scan (CI: Workers__IdleScanMinutes=1) and must suppress it, never recreate inbox.
     Sql "UPDATE washgo.notifications SET is_read=true WHERE id='$readId'; UPDATE washgo.notification_deliveries SET state='Pending',next_attempt_at=now(),lease_until=NULL,lease_token=NULL WHERE notification_id='$readId';" | Out-Null
     $suppressed=$false
-    for($attempt=0;$attempt -lt 15;$attempt++) {
+    for($attempt=0;$attempt -lt 90;$attempt++) {
         if((Sql "SELECT state FROM washgo.notification_deliveries WHERE notification_id='$readId';") -eq 'Suppressed'){$suppressed=$true;break}
         Start-Sleep -Seconds 1
     }
