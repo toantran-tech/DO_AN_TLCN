@@ -20,7 +20,7 @@ BE upload mọi file với kiểu **private**: không có URL công khai trên C
 | Language / Runtime | Docker (Dockerfile `./Dockerfile`) |
 | Region | Singapore (gần Neon) |
 | Instance | Free |
-| Health Check Path | `/health/ready` |
+| Health Check Path | `/health/live` (không chạm DB, để Neon được scale to zero) |
 
 ## 3. Biến môi trường
 
@@ -51,7 +51,7 @@ Payment__VnPay__ReturnUrl=https://<service>.onrender.com/payment/vnpay-return
 ## 4. Kiểm tra sau deploy
 
 1. Log Render: migration chạy xong, không có lỗi kết nối Neon.
-2. `GET /health/ready` → 200; `GET /policy/current` → 200.
+2. `GET /health/live` → 200; gọi `GET /health/ready` một lần để xác nhận kết nối DB → 200; `GET /policy/current` → 200.
 3. Swagger: đăng nhập, `POST /files/images` một ảnh PNG/JPG → 201; mở URL `/uploads/...` trả về đúng ảnh. Thử thêm một video (`/files/videos`) và một tài liệu (`/files/documents`).
 4. Gửi URL mới cho FE để cập nhật `VITE_API_URL`.
 

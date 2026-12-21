@@ -1,3 +1,4 @@
+using WashGo.EntityFrameworkCore.WorkSignals;
 using WashGo.HttpApi.Host.OpenApi;
 using WashGo.HttpApi.Host.Endpoints;
 using System;
@@ -56,9 +57,16 @@ namespace WashGo.HttpApi.Host
         {
             var configuration = context.Services.GetConfiguration();
 
+            // Background workers sleep until a commit signals new work (see WorkSignals) instead of polling Neon.
+            context.Services.AddSingleton<BackgroundWorkSignals>();
+            context.Services.AddSingleton<BackgroundWorkCommitInterceptor>();
             Configure<AbpDbContextOptions>(options =>
             {
-                options.UseNpgsql();
+                options.Configure(dbContext =>
+                {
+                    dbContext.UseNpgsql();
+                    dbContext.DbContextOptions.AddInterceptors(dbContext.ServiceProvider.GetRequiredService<BackgroundWorkCommitInterceptor>());
+                });
             });
 
             // JWT Authentication Configuration
