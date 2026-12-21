@@ -76,6 +76,89 @@ namespace WashGo.Application.Features.NotificationApplication.Services
                 "Đã quét nhắc nhở.");
         }
 
+        /// <summary>
+        /// Earliest future moment at which any rule scanned by <see cref="RunAsync"/> can newly fire. Everything already due
+        /// was handled by the last scan, and changes to orders or settings wake the worker on commit, so the worker can
+        /// sleep until this time instead of scanning every minute. Mirrors the thresholds of the Remind* methods.
+        /// </summary>
+        [Volo.Abp.RemoteService(false)]
+        public async Task<DateTime?> GetNextDueAtAsync()
+        {
+            var now = DateTime.UtcNow;
+            var settings = await _settings.GetAsync();
+            DateTime? next = null;
+            void At(DateTime when) { if (when > now && (next == null || when < next)) next = when; }
+
+            var since = new DateTimeOffset(now.AddDays(-1)).ToUnixTimeSeconds();
+            var watched = await AsyncExecuter.ToListAsync((await _orderRepo.GetQueryableAsync()).Where(x => !x.IsDeleted && (
+                x.Status == WashOrderStatus.Pending && x.CreatedOn > since ||
+                x.Status == WashOrderStatus.CollectionShipperAssigned && x.ShipperAssignedAt != null ||
+                x.Status == WashOrderStatus.Deposited && x.MerchantId == null && x.DepositedAt != null ||
+                WashOrderStatusFlow.AtDepositLocker.Contains(x.Status) && x.CollectionDeadlineAt != null ||
+                WashOrderStatusFlow.PaidAtMerchant.Contains(x.Status) && x.PaidAt != null ||
+                x.Status == WashOrderStatus.AwaitingPayment && x.PaymentStatus == PaymentStatus.Unpaid && x.PaymentDeadline != null ||
+                x.Status == WashOrderStatus.ReadyToReturn && x.PickupDeadline != null)));
+
+            var anyPickupOverdue = false;
+            foreach (var o in watched)
+            {
+                var policy = OrderOperationalPolicy.Resolve(o, settings);
+                if (o.Status == WashOrderStatus.Pending && o.CreatedOn > since)
+                {
+                    var deadline = OrderDepositRules.DeadlineOf(o, policy.DepositWindowMinutes);
+                    var window = deadline - DateTimeOffset.FromUnixTimeSeconds(o.CreatedOn).UtcDateTime;
+                    At(deadline - TimeSpan.FromMinutes(Math.Min(DepositReminderBeforeMinutes, window.TotalMinutes / 2.0)));
+                    At(deadline);
+                }
+                if (o.Status == WashOrderStatus.CollectionShipperAssigned && o.ShipperId != null &&
+                    o.AssignedTaskType == DeliveryTaskType.Collect && o.ShipperAssignedAt is { } assigned)
+                    At(assigned.AddMinutes(ShipperCollectReminderMinutes));
+                if (o.Status == WashOrderStatus.Deposited && o.MerchantId == null && o.DepositedAt is { } deposited)
+                    At(deposited.AddMinutes(OrderAssignmentRules.AssignmentOverdueMinutes));
+                if (WashOrderStatusFlow.AtDepositLocker.Contains(o.Status) && o.CollectionDeadlineAt is { } collectBy)
+                    At(collectBy);
+                if (WashOrderStatusFlow.PaidAtMerchant.Contains(o.Status) && o.PaidAt is { } paid)
+                {
+                    var sla = TimeSpan.FromHours(policy.MerchantReturnSlaHours);
+                    At(Later(paid.AddMinutes(30), paid + sla / 2));
+                    At(Later(paid.AddHours(1), paid + sla));
+                }
+                if (o.Status == WashOrderStatus.AwaitingPayment && o.PaymentStatus == PaymentStatus.Unpaid && o.PaymentDeadline is { } payBy)
+                {
+                    At(payBy.AddHours(-UnpaidOrderStorageMover.ReminderBeforeHours));
+                    At(payBy);
+                }
+                if (o.Status == WashOrderStatus.ReadyToReturn && o.PickupDeadline is { } pickBy)
+                {
+                    At(pickBy.AddHours(-policy.FreePickupHours / 2.0));
+                    At(pickBy);
+                    // Overdue fee messages are sent once per started day (days 1-3).
+                    At(pickBy.AddHours(24));
+                    At(pickBy.AddHours(48));
+                    At(pickBy.AddHours(SystemSetting.StorageTransferAfterHours));
+                    anyPickupOverdue |= now >= pickBy;
+                }
+            }
+            // The overdue summary for Admin is keyed by Vietnamese calendar day.
+            if (anyPickupOverdue) At((now + VietnamOffset).Date.AddDays(1) - VietnamOffset);
+
+            var cycles = LazyServiceProvider.LazyGetRequiredService<IRepository<OrderStorageCycle, Guid>>();
+            var inbound = await AsyncExecuter.MinAsync((await cycles.GetQueryableAsync())
+                .Where(x => (x.State == StorageCycleState.AwaitingCollection || x.State == StorageCycleState.InboundTransit) && x.TransferDeadline > now)
+                .Select(x => x.TransferDeadline));
+            if (inbound is { } transferBy) At(transferBy);
+            var requests = LazyServiceProvider.LazyGetRequiredService<IRepository<StorageReturnRequest, Guid>>();
+            var outbound = await AsyncExecuter.MinAsync((await requests.GetQueryableAsync())
+                .Where(x => x.Deadline > now && (x.State == StorageReturnState.Requested || x.State == StorageReturnState.Assigned || x.State == StorageReturnState.InTransit))
+                .Select(x => (DateTime?)x.Deadline));
+            if (outbound is { } returnBy) At(returnBy);
+
+            // Rules compare with "<" or ">" so wake just after the threshold.
+            return next?.AddSeconds(1);
+        }
+
+        private static DateTime Later(DateTime a, DateTime b) => a > b ? a : b;
+
         private async Task RemindStorageTasksAsync(DateTime now)
         {
             var cycleRepo = LazyServiceProvider.LazyGetRequiredService<IRepository<OrderStorageCycle, Guid>>();

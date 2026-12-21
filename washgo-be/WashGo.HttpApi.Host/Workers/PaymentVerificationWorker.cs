@@ -1,28 +1,24 @@
-using Microsoft.Extensions.Configuration;
-using Microsoft.Extensions.DependencyInjection;
-using Microsoft.Extensions.Hosting;
-using Microsoft.Extensions.Logging;
 using WashGo.Application.Features.PaymentApplication.Services;
+using WashGo.EntityFrameworkCore.WorkSignals;
 
 namespace WashGo.HttpApi.Host.Workers;
 
-public class PaymentVerificationWorker(IServiceScopeFactory scopes, IConfiguration config, ILogger<PaymentVerificationWorker> logger) : BackgroundService
+/// <summary>
+/// Verifies payment sessions with the gateway when an operation is committed and at each operation's retry
+/// or lease time. Keep <c>Payment:Verification:Enabled</c> on in real environments: pending operations need it.
+/// </summary>
+public class PaymentVerificationWorker(IServiceScopeFactory scopes, BackgroundWorkSignals signals, IConfiguration config,
+    ILogger<PaymentVerificationWorker> logger) : WakeableWorker(signals, config, logger)
 {
-    protected override async Task ExecuteAsync(CancellationToken stoppingToken)
+    protected override BackgroundWork Work => BackgroundWork.PaymentVerification;
+
+    protected override bool Enabled => Configuration.GetValue("Payment:Verification:Enabled", true);
+
+    protected override async Task<WorkerPass> RunOnceAsync(CancellationToken cancellationToken)
     {
-        if (!config.GetValue("Payment:Verification:Enabled", true)) return;
-        using var timer = new PeriodicTimer(TimeSpan.FromSeconds(10));
-        while (await timer.WaitForNextTickAsync(stoppingToken))
-        {
-            try
-            {
-                using var scope = scopes.CreateScope();
-                await scope.ServiceProvider.GetRequiredService<IPaymentVerificationRunner>().DrainVerificationAsync();
-            }
-            catch (Exception ex) when (!stoppingToken.IsCancellationRequested)
-            {
-                logger.LogWarning(ex, "Payment verification scan failed; durable leases will be retried.");
-            }
-        }
+        using var scope = scopes.CreateScope();
+        var runner = scope.ServiceProvider.GetRequiredService<IPaymentVerificationRunner>();
+        if (await runner.DrainVerificationAsync() >= PaymentAppService.VerificationBatchSize) return WorkerPass.Continue;
+        return new WorkerPass(false, await runner.NextVerificationDueAsync());
     }
 }

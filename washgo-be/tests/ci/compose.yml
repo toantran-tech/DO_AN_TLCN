@@ -27,6 +27,7 @@ services:
       ConnectionStrings__Default: Host=postgres;Port=5432;Database=washgo_ci;Username=postgres;Password=ci-only
       Jwt__SecretKey: CI-only-signing-key-not-for-real-users-1234567890
       Payment__Provider: Mock
+      Workers__IdleScanMinutes: "1" # Idle recovery scan every minute so rows written directly by tests are picked up quickly.
       Payment__Verification__Enabled: "false" # Verification queue is inspected deterministically; gateway tests use fake HTTP.
       # CI-only signing keys so return/IPN signatures can be exercised; Provider stays Mock (no gateway is ever called).
       Payment__VnPay__TmnCode: CITEST01

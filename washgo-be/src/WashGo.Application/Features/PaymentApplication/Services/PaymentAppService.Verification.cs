@@ -13,6 +13,9 @@ namespace WashGo.Application.Features.PaymentApplication.Services;
 
 public partial class PaymentAppService : IPaymentVerificationRunner
 {
+    /// <summary>Operations picked up per verification pass; a full pass means more may be due.</summary>
+    public const int VerificationBatchSize = 5;
+
     private IRepository<PaymentVerification, Guid> Verifications => LazyServiceProvider.LazyGetRequiredService<IRepository<PaymentVerification, Guid>>();
 
     [UnitOfWork(IsDisabled = true)]
@@ -94,19 +97,32 @@ public partial class PaymentAppService : IPaymentVerificationRunner
 
     [RemoteService(false)]
     [UnitOfWork(IsDisabled = true)]
-    public async Task DrainVerificationAsync()
+    public async Task<int> DrainVerificationAsync()
     {
-        if (!_configuration.GetValue("Payment:Verification:Enabled", true)) return;
+        if (!_configuration.GetValue("Payment:Verification:Enabled", true)) return 0;
         List<Guid> ids;
         using (var scan = UnitOfWorkManager.Begin(requiresNew: true, isTransactional: false))
         {
             var now = DateTime.UtcNow;
             ids = await AsyncExecuter.ToListAsync((await Verifications.GetQueryableAsync())
                 .Where(x => x.IsActive && (x.LeaseUntil == null && x.NextAttemptAt <= now || x.LeaseUntil <= now))
-                .OrderBy(x => x.NextAttemptAt).ThenBy(x => x.Id).Take(5).Select(x => x.Id));
+                .OrderBy(x => x.NextAttemptAt).ThenBy(x => x.Id).Take(VerificationBatchSize).Select(x => x.Id));
             await scan.CompleteAsync();
         }
         foreach (var id in ids) await ProcessVerificationAsync(id);
+        return ids.Count;
+    }
+
+    [RemoteService(false)]
+    [UnitOfWork(IsDisabled = true)]
+    public async Task<DateTime?> NextVerificationDueAsync()
+    {
+        using var scan = UnitOfWorkManager.Begin(requiresNew: true, isTransactional: false);
+        var active = (await Verifications.GetQueryableAsync()).Where(x => x.IsActive);
+        var queued = await AsyncExecuter.MinAsync(active.Where(x => x.LeaseUntil == null).Select(x => (DateTime?)x.NextAttemptAt));
+        var leased = await AsyncExecuter.MinAsync(active.Where(x => x.LeaseUntil != null).Select(x => x.LeaseUntil));
+        await scan.CompleteAsync();
+        return queued == null || leased != null && leased < queued ? leased : queued;
     }
 
     private async Task ProcessVerificationAsync(Guid id)

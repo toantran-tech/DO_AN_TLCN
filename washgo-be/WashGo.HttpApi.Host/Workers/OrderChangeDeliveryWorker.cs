@@ -1,40 +1,41 @@
 using Microsoft.AspNetCore.SignalR;
 using Microsoft.EntityFrameworkCore;
 using WashGo.EntityFrameworkCore.EntityFrameworkCore;
+using WashGo.EntityFrameworkCore.WorkSignals;
 using WashGo.HttpApi.Hubs;
 
 namespace WashGo.HttpApi.Host.Workers;
 
+/// <summary>
+/// Pushes order change events from the durable outbox to SignalR. Wakes when a write to an order or one of its
+/// child tables commits, when a claimed event's lease expires, and at the shared idle scan.
+/// </summary>
 public sealed class OrderChangeDeliveryWorker(
     IServiceScopeFactory scopes,
     IHubContext<NotificationHub> hub,
-    ILogger<OrderChangeDeliveryWorker> logger) : BackgroundService
+    BackgroundWorkSignals signals,
+    IConfiguration config,
+    ILogger<OrderChangeDeliveryWorker> logger) : WakeableWorker(signals, config, logger)
 {
     private const int BatchSize = 40;
 
-    protected override async Task ExecuteAsync(CancellationToken stoppingToken)
-    {
-        using var timer = new PeriodicTimer(TimeSpan.FromSeconds(5));
-        while (await timer.WaitForNextTickAsync(stoppingToken))
-        {
-            try
-            {
-                while (!stoppingToken.IsCancellationRequested && await DeliverBatchAsync(stoppingToken) == BatchSize)
-                {
-                    // Keep draining while a full batch was available.
-                }
-            }
-            catch (Exception error) when (!stoppingToken.IsCancellationRequested)
-            {
-                logger.LogWarning(error, "Order change delivery failed. Unacknowledged events will be retried.");
-            }
-        }
-    }
+    protected override BackgroundWork Work => BackgroundWork.OrderChanges;
 
-    private async Task<int> DeliverBatchAsync(CancellationToken cancellationToken)
+    protected override async Task<WorkerPass> RunOnceAsync(CancellationToken cancellationToken)
     {
         using var scope = scopes.CreateScope();
         var db = scope.ServiceProvider.GetRequiredService<WashGoDbContext>();
+        // Keep draining while a full batch was available.
+        if (await DeliverBatchAsync(db, cancellationToken) == BatchSize) return WorkerPass.Continue;
+        // Claimed but unacknowledged events become available again when their lease ends.
+        var next = await db.Database.SqlQuery<DateTime?>($"""
+            SELECT MIN(available_at) AS "Value" FROM washgo.order_change_outbox
+            """).ToListAsync(cancellationToken);
+        return new WorkerPass(false, next.SingleOrDefault());
+    }
+
+    private async Task<int> DeliverBatchAsync(WashGoDbContext db, CancellationToken cancellationToken)
+    {
         var lease = Guid.NewGuid();
         var events = await db.Database.SqlQuery<OrderChangeRow>($"""
             SELECT event_id AS "EventId", order_id AS "OrderId", revision AS "Revision",

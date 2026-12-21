@@ -67,6 +67,17 @@ public class NotificationDeliveryRunner(IRepository<NotificationDelivery, Guid> 
         }
         return handled;
     }
+    [UnitOfWork(IsDisabled = true)]
+    public async Task<DateTime?> NextDueAsync()
+    {
+        using var scan = units.Begin(requiresNew: true, isTransactional: false);
+        var query = await deliveries.GetQueryableAsync();
+        var retry = await deliveries.AsyncExecuter.MinAsync(query.Where(x => x.State == "Pending").Select(x => (DateTime?)x.NextAttemptAt));
+        var lease = await deliveries.AsyncExecuter.MinAsync(query.Where(x => x.State == "Sending").Select(x => x.LeaseUntil));
+        await scan.CompleteAsync();
+        return retry == null || lease != null && lease < retry ? lease : retry;
+    }
+
     private async Task<bool> CanDeliverAsync(Notification row, string role)
     {
         if (row.EventId.HasValue || row.MessageKey?.Contains(".admin", StringComparison.Ordinal) == true) return role == "Admin";
