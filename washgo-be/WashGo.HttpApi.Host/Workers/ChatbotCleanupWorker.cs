@@ -10,8 +10,9 @@ public class ChatbotCleanupWorker(IServiceScopeFactory scopes, ILogger<ChatbotCl
 {
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
     {
-        using var timer = new PeriodicTimer(TimeSpan.FromMinutes(30));
-        while (await timer.WaitForNextTickAsync(stoppingToken))
+        // Runs on the half-hour wall-clock boundaries, which coincide with the other workers' idle scans,
+        // so cleanup never wakes the database on its own.
+        while (await CleanupSchedule.WaitForNextRunAsync(stoppingToken))
         {
             try
             {

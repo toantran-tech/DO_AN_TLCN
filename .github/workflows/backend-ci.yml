@@ -98,6 +98,7 @@ jobs:
           dotnet run --project tests/smoke/Storage/Storage.csproj -c Release | tee tests/ci/results/storage.log
           dotnet run --project tests/smoke/PrivateDocuments/PrivateDocuments.csproj -c Release | tee tests/ci/results/documents.log
           dotnet run --project tests/smoke/EmailLogo/EmailLogo.csproj -c Release | tee tests/ci/results/email.log
+          dotnet run --project tests/smoke/WorkerSignals/WorkerSignals.csproj -c Release | tee tests/ci/results/worker-signals.log
       - name: API regression on isolated PostgreSQL
         shell: pwsh
         run: ./tests/ci/Run-ApiSmoke.ps1 -ProjectName "washgo-ci-${{ github.run_id }}-${{ github.run_attempt }}"
