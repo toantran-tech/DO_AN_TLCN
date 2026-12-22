@@ -1461,10 +1461,8 @@ namespace WashGo.Application.Features.WashOrderApplication.Services
                 return BadRequest<WashOrderDetailDto>($"Mã gửi đồ đang bị tạm khóa do nhập sai nhiều lần. Vui lòng thử lại sau {remainingMinutes} phút.");
             }
 
-            var pinMatches = !string.IsNullOrWhiteSpace(command.PinCode) &&
-                string.Equals(command.PinCode.Trim(), order.DepositPinCode, StringComparison.OrdinalIgnoreCase);
-            var qrMatches = !string.IsNullOrWhiteSpace(command.QrCode) &&
-                string.Equals(command.QrCode.Trim(), order.QrCodeString, StringComparison.OrdinalIgnoreCase);
+            var pinMatches = LockerCodeMatcher.Matches(command.PinCode, order.DepositPinCode, ignoreCase: true);
+            var qrMatches = LockerCodeMatcher.Matches(command.QrCode, order.QrCodeString, ignoreCase: true);
 
             if (!pinMatches && !qrMatches)
             {
@@ -1556,10 +1554,8 @@ namespace WashGo.Application.Features.WashOrderApplication.Services
             var (isLocked, remainingMinutes) = CheckLockout(order.TaskPinAttemptCount, order.TaskPinLockoutUntil);
             if (isLocked) return ShipperDeliveryGuard.CredentialError(order, true);
 
-            var pinMatches = !string.IsNullOrWhiteSpace(command.PinCode) &&
-                string.Equals(command.PinCode.Trim(), order.ShipperTaskPinCode, StringComparison.OrdinalIgnoreCase);
-            var qrMatches = !string.IsNullOrWhiteSpace(command.QrCode) &&
-                string.Equals(command.QrCode.Trim(), order.ShipperTaskQrString, StringComparison.OrdinalIgnoreCase);
+            var pinMatches = LockerCodeMatcher.Matches(command.PinCode, order.ShipperTaskPinCode, ignoreCase: true);
+            var qrMatches = LockerCodeMatcher.Matches(command.QrCode, order.ShipperTaskQrString, ignoreCase: true);
 
             if (!pinMatches && !qrMatches)
             {
@@ -1666,10 +1662,8 @@ namespace WashGo.Application.Features.WashOrderApplication.Services
             var (isLocked, remainingMinutes) = CheckLockout(order.TaskPinAttemptCount, order.TaskPinLockoutUntil);
             if (isLocked) return ShipperDeliveryGuard.CredentialError(order, true);
 
-            var pinMatches = !string.IsNullOrWhiteSpace(command.PinCode) &&
-                string.Equals(command.PinCode.Trim(), order.ShipperTaskPinCode, StringComparison.OrdinalIgnoreCase);
-            var qrMatches = !string.IsNullOrWhiteSpace(command.QrCode) &&
-                string.Equals(command.QrCode.Trim(), order.ShipperTaskQrString, StringComparison.OrdinalIgnoreCase);
+            var pinMatches = LockerCodeMatcher.Matches(command.PinCode, order.ShipperTaskPinCode, ignoreCase: true);
+            var qrMatches = LockerCodeMatcher.Matches(command.QrCode, order.ShipperTaskQrString, ignoreCase: true);
 
             if (!pinMatches && !qrMatches)
             {
@@ -1803,10 +1797,8 @@ namespace WashGo.Application.Features.WashOrderApplication.Services
                 return BadRequest<OpenPickupBoxResultDto>($"Mã nhận đồ đang bị tạm khóa do nhập sai nhiều lần. Vui lòng thử lại sau {remainingMinutes} phút.");
             }
 
-            var pinMatches = !string.IsNullOrWhiteSpace(command.PinCode) &&
-                string.Equals(command.PinCode.Trim(), order.PickupPinCode, StringComparison.OrdinalIgnoreCase);
-            var qrMatches = !string.IsNullOrWhiteSpace(command.QrCode) &&
-                string.Equals(command.QrCode.Trim(), $"WASHGO:PICKUP:{order.OrderCode}:{order.PickupPinCode}", StringComparison.Ordinal);
+            var pinMatches = LockerCodeMatcher.Matches(command.PinCode, order.PickupPinCode, ignoreCase: true);
+            var qrMatches = LockerCodeMatcher.Matches(command.QrCode, $"WASHGO:PICKUP:{order.OrderCode}:{order.PickupPinCode}", ignoreCase: false);
 
             if (!pinMatches && !qrMatches)
             {

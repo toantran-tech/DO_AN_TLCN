@@ -26,7 +26,8 @@ FROM mcr.microsoft.com/dotnet/aspnet:8.0 AS final
 WORKDIR /app
 
 ENV ASPNETCORE_HTTP_PORTS=8080
-ENV ASPNETCORE_ENVIRONMENT=Development
+# Safe default when a platform forgets to set it; docker-compose and CI set Development, Render sets Staging.
+ENV ASPNETCORE_ENVIRONMENT=Production
 
 EXPOSE 8080
 

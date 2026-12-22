@@ -115,6 +115,7 @@ public static class OpeningScheduleRules
             }
             else return null;
         }
+        // Not JSON: fall through and read the legacy single daily range such as "08:00-20:00".
         catch (JsonException) { }
         var daily = ParseRange(text);
         if (daily == null) return null;

@@ -216,7 +216,7 @@ public class CustomerCatalogAppService : WashGoAppService, ICustomerCatalogAppSe
         {
             x.locker,
             // Haversine, translated to SQL so sorting and paging stay on the server.
-            distance = 2 * 6371 * Math.Asin(Math.Sqrt(
+            distance = 2 * MerchantCoverage.EarthRadiusKm * Math.Asin(Math.Sqrt(
                 Math.Pow(Math.Sin((x.locker.Latitude - lat) * Rad / 2), 2) +
                 Math.Cos(lat * Rad) * Math.Cos(x.locker.Latitude * Rad) *
                 Math.Pow(Math.Sin((x.locker.Longitude - lng) * Rad / 2), 2)))

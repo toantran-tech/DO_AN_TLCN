@@ -443,9 +443,8 @@ namespace WashGo.Application.Features.OrderAssignmentApplication.Services
                 if (!merchants.TryGetValue(link.MerchantId, out var m) || m.Status != MerchantStatus.Active || !accountsOk.Contains(m.Id) ||
                     MerchantContractRules.IsExpired(m.ContractEndDate, DateTime.UtcNow))
                     continue;
-                double? distance = m.Latitude == 0 && m.Longitude == 0
-                    ? null
-                    : DistanceKm((double)m.Latitude, (double)m.Longitude, locker.Latitude, locker.Longitude);
+                // Null when either side has no usable coordinates; never treated as distance 0.
+                double? distance = MerchantCoverage.DistanceKm(m, locker.Latitude, locker.Longitude);
                 var load = loads.GetValueOrDefault(m.Id) + (extraLoad?.GetValueOrDefault(m.Id) ?? 0);
                 var capacity = Math.Max(1, m.MaxCapacity);
                 var priorityScore = 1.0 / Math.Max(1, link.Priority);
@@ -518,16 +517,6 @@ namespace WashGo.Application.Features.OrderAssignmentApplication.Services
                     WaitingMinutes = o.DepositedAt.HasValue ? (int)Math.Max(0, (now - o.DepositedAt.Value).TotalMinutes) : 0
                 };
             }).ToList();
-        }
-
-        private static double DistanceKm(double lat1, double lon1, double lat2, double lon2)
-        {
-            const double R = 6371;
-            var dLat = (lat2 - lat1) * Math.PI / 180;
-            var dLon = (lon2 - lon1) * Math.PI / 180;
-            var a = Math.Sin(dLat / 2) * Math.Sin(dLat / 2) +
-                    Math.Cos(lat1 * Math.PI / 180) * Math.Cos(lat2 * Math.PI / 180) * Math.Sin(dLon / 2) * Math.Sin(dLon / 2);
-            return 2 * R * Math.Asin(Math.Sqrt(a));
         }
     }
 }

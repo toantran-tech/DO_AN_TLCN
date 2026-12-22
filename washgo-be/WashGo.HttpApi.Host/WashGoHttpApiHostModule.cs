@@ -10,6 +10,7 @@ using System.Threading.RateLimiting;
 using System.Threading.Tasks;
 using Microsoft.AspNetCore.Authentication.JwtBearer;
 using Microsoft.AspNetCore.Builder;
+using Microsoft.AspNetCore.HttpOverrides;
 using Microsoft.AspNetCore.Cors;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Configuration;
@@ -74,6 +75,10 @@ namespace WashGo.HttpApi.Host
             if (string.IsNullOrWhiteSpace(secretKey))
             {
                 throw new AbpException("Jwt:SecretKey must be configured through application settings or environment variables.");
+            }
+            if (Encoding.UTF8.GetByteCount(secretKey) < 32)
+            {
+                throw new AbpException("Jwt:SecretKey must be at least 32 bytes (256 bits) for HMAC-SHA256.");
             }
             var issuer = configuration["Jwt:Issuer"] ?? "WashGoBackend";
             var audience = configuration["Jwt:Audience"] ?? "WashGoClients";
@@ -214,6 +219,8 @@ namespace WashGo.HttpApi.Host
                         }));
             });
 
+            context.Services.Configure<ForwardedHeadersOptions>(options => ProxyHeaders.Configure(options, configuration));
+
             context.Services.AddCors(options =>
             {
                 options.AddDefaultPolicy(builder =>
@@ -278,6 +285,13 @@ namespace WashGo.HttpApi.Host
         {
             var app = context.GetApplicationBuilder();
             var env = context.GetEnvironment();
+            var appConfiguration = context.ServiceProvider.GetRequiredService<IConfiguration>();
+
+            // Must run first so every later middleware sees the client's IP and scheme.
+            if (ProxyHeaders.Enabled(appConfiguration))
+            {
+                app.UseForwardedHeaders();
+            }
 
             if (env.IsDevelopment())
             {
@@ -330,12 +344,16 @@ namespace WashGo.HttpApi.Host
             app.UseRateLimiter();
             app.UseAuthorization();
 
-            app.UseSwagger();
-            app.UseSwaggerUI(options =>
+            // The API explorer stays on for local and staging demos; Production hides it unless enabled explicitly.
+            if (appConfiguration.GetValue<bool?>("Swagger:Enabled") ?? !env.IsProduction())
             {
-                options.SwaggerEndpoint("/swagger/v1/swagger.json", "WashGo API v1");
-                options.RoutePrefix = "swagger";
-            });
+                app.UseSwagger();
+                app.UseSwaggerUI(options =>
+                {
+                    options.SwaggerEndpoint("/swagger/v1/swagger.json", "WashGo API v1");
+                    options.RoutePrefix = "swagger";
+                });
+            }
 
             // Apply migrations everywhere; demo seeding defaults to Development only.
             using (var scope = context.ServiceProvider.CreateScope())
