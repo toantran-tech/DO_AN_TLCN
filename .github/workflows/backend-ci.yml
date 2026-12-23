@@ -34,11 +34,22 @@ jobs:
           mkdir -p tests/ci/results
           dotnet restore WashGo.HttpApi.Host/WashGo.HttpApi.Host.csproj
           dotnet build WashGo.HttpApi.Host/WashGo.HttpApi.Host.csproj -c Release --no-restore --nologo | tee tests/ci/results/build.log
+      - name: Unit tests with coverage
+        shell: pwsh
+        run: |
+          dotnet test tests/unit/WashGo.UnitTests/WashGo.UnitTests.csproj -c Release --nologo `
+            --settings tests/unit/coverage.runsettings --collect:"XPlat Code Coverage" `
+            --logger "trx;LogFileName=unit.trx" --results-directory tests/ci/results/unit
+          if ($LASTEXITCODE -ne 0) { throw 'Unit tests failed.' }
+          ./tests/unit/Write-CoverageSummary.ps1 -ResultsDirectory tests/ci/results/unit | Tee-Object -FilePath tests/ci/results/coverage-summary.txt
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         if: always()
         with:
           name: backend-build
-          path: washgo-be/tests/ci/results/build.log
+          path: |
+            washgo-be/tests/ci/results/build.log
+            washgo-be/tests/ci/results/unit/
+            washgo-be/tests/ci/results/coverage-summary.txt
           retention-days: 14
           if-no-files-found: ignore
 

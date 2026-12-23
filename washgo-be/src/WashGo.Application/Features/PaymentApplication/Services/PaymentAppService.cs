@@ -392,7 +392,7 @@ namespace WashGo.Application.Features.PaymentApplication.Services
             return $"{baseUrl}?{query}&vnp_SecureHash={hash}";
         }
 
-        private static bool VerifyVnPaySignature(IReadOnlyDictionary<string, string> parameters, string secret)
+        internal static bool VerifyVnPaySignature(IReadOnlyDictionary<string, string> parameters, string secret)
         {
             if (!parameters.TryGetValue("vnp_SecureHash", out var suppliedHash) || suppliedHash.Length != 128)
                 return false;
