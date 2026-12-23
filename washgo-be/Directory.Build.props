@@ -5,5 +5,7 @@
     <PackageReference Include="Microsoft.Extensions.Caching.Memory" Version="8.0.1" />
     <!-- GHSA-8g4q-xg66-9fp4 / CVE-2024-43485 -->
     <PackageReference Include="System.Text.Json" Version="8.0.6" />
+    <!-- GHSA-r5w3-c3gf-w53h: Volo.Abp.AspNetCore -> DeviceDetector.NET 6.1.4 pulls YamlDotNet 13.1.1 -->
+    <PackageReference Include="YamlDotNet" Version="18.1.2" />
   </ItemGroup>
 </Project>

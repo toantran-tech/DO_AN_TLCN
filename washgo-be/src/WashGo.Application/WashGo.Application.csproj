@@ -8,6 +8,11 @@
   </PropertyGroup>
 
   <ItemGroup>
+    <!-- Unit tests exercise payment signature checks without exposing them publicly. -->
+    <InternalsVisibleTo Include="WashGo.UnitTests" />
+  </ItemGroup>
+
+  <ItemGroup>
     <EmbeddedResource Include="Features\AuthApplication\Templates\Assets\washgo-logo.png" LogicalName="WashGo.EmailAssets.logo.png" />
     <EmbeddedResource Include="Features\WashOrderApplication\Receipts\Fonts\BeVietnamPro-Regular.ttf" LogicalName="WashGo.ReceiptFonts.Regular.ttf" />
     <EmbeddedResource Include="Features\WashOrderApplication\Receipts\Fonts\BeVietnamPro-Bold.ttf" LogicalName="WashGo.ReceiptFonts.Bold.ttf" />
