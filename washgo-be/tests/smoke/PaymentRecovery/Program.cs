@@ -70,11 +70,13 @@ foreach (var method in new[] { PaymentMethod.VnPay, PaymentMethod.Momo })
     {
         mode = scenario;
         var result = await query.QueryAsync(request with { Method = method });
-        var expected = scenario switch { "success" => GatewayQueryOutcome.Succeeded, "failure" => GatewayQueryOutcome.Failed, "pending" => GatewayQueryOutcome.Pending, _ => GatewayQueryOutcome.Unknown };
+        var expected = scenario switch { "success" => GatewayQueryOutcome.Succeeded, "failure" => GatewayQueryOutcome.Failed, "pending" => method == PaymentMethod.VnPay ? GatewayQueryOutcome.Unpaid : GatewayQueryOutcome.Pending, _ => GatewayQueryOutcome.Unknown };
         Check(result.Outcome == expected, $"{method}: unsafe {scenario} classification ({result.Outcome})");
     }
 }
-foreach (var scenario in new[] { "notfound", "bad-signature", "risk" })
+mode = "notfound";
+Check((await query.QueryAsync(request)).Outcome == GatewayQueryOutcome.Unpaid, "Signed VNPay not-found is not reported as unpaid");
+foreach (var scenario in new[] { "bad-signature", "risk" })
 {
     mode = scenario;
     Check((await query.QueryAsync(request)).Outcome is GatewayQueryOutcome.Unknown or GatewayQueryOutcome.Pending, "Uncertain VNPay was closed");
