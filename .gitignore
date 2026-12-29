@@ -43,5 +43,7 @@ appsettings.Development.json
 *.doc
 *.sql
 extracted_*.txt
+/plan.md
+/washgo-be/docs/
 
 /WashGo/
