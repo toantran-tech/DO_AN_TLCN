@@ -1,12 +1,14 @@
 # Repository Guidelines
 
 ## Project Structure & Module Organization
+Paths in this guide are relative to `washgo-be/`.
+
 WashGo is a .NET 8 backend built with ABP and Entity Framework Core. `WashGo.HttpApi.Host/` hosts the API; `WashGo.Background.Host/` hosts background processing. Under `src/`, `WashGo.HttpApi` contains endpoints and SignalR hubs, `WashGo.Application` implements use cases, `WashGo.Application.Contracts` defines DTOs and service interfaces, and `WashGo.Domain` holds business entities and rules. Shared types live in `WashGo.Domain.Shared` and `src/Core/`. Persistence, repositories, seeding, and migrations belong in `WashGo.EntityFrameworkCore`. Keep changes in the appropriate layer.
 
 Regression projects and scripts live in `tests/smoke/`; isolated API testing lives in `tests/ci/`. See `docs/` for API contracts and operational guidance. Email templates and assets are under `src/WashGo.Application/Features/AuthApplication/Templates/`.
 
 ## Build, Test, and Development Commands
-Run from this directory with the .NET 8 SDK specified by `global.json`:
+Run from `washgo-be/` with the .NET 8 SDK specified by `global.json`:
 
 - `dotnet restore WashGo.HttpApi.Host/WashGo.HttpApi.Host.csproj` — restore dependencies.
 - `dotnet build WashGo.HttpApi.Host/WashGo.HttpApi.Host.csproj -c Release --no-restore` — build the API.
