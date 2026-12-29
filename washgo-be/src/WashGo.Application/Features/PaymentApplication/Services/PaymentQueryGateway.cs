@@ -20,7 +20,11 @@ public class PaymentQueryGateway(IConfiguration config, IHttpClientFactory clien
             return request.Method == PaymentMethod.VnPay ? await VnPayAsync(request) :
                 request.Method == PaymentMethod.Momo ? await MomoAsync(request) : new(GatewayQueryOutcome.Unknown, "UnsupportedGateway");
         }
-        catch (Exception ex) when (ex is HttpRequestException or TaskCanceledException or JsonException or InvalidOperationException or FormatException or OverflowException)
+        catch (Exception ex) when (ex is HttpRequestException or TaskCanceledException)
+        {
+            return new(GatewayQueryOutcome.Unreachable, "GatewayUnreachable", GatewayCode: $"{request.Method} unreachable ({ex.GetType().Name})");
+        }
+        catch (Exception ex) when (ex is JsonException or InvalidOperationException or FormatException or OverflowException)
         {
             return new(GatewayQueryOutcome.Unknown, "GatewayQueryUnverified");
         }
@@ -78,17 +82,26 @@ public class PaymentQueryGateway(IConfiguration config, IHttpClientFactory clien
     {
         var fields = new[] { "vnp_ResponseId", "vnp_Command", "vnp_ResponseCode", "vnp_Message", "vnp_TmnCode", "vnp_TxnRef", "vnp_Amount", "vnp_BankCode", "vnp_PayDate", "vnp_TransactionNo", "vnp_TransactionType", "vnp_TransactionStatus", "vnp_OrderInfo", "vnp_PromotionCode", "vnp_PromotionAmount" };
         var expected = Hash512(secret, string.Join("|", fields.Select(x => Text(root, x))));
-        if (!SecureEquals(expected, Text(root, "vnp_SecureHash")) || Text(root, "vnp_Command") != "querydr" ||
-            Text(root, "vnp_TmnCode") != merchant || Text(root, "vnp_TxnRef") != request.Reference ||
-            !decimal.TryParse(Text(root, "vnp_Amount"), NumberStyles.None, CultureInfo.InvariantCulture, out var cents) || cents != request.Amount * 100m ||
-            Text(root, "vnp_ResponseCode") != "00" || Text(root, "vnp_TransactionType") != "01")
-            return new(GatewayQueryOutcome.Unknown, "GatewayQueryUnverified");
+        var signed = SecureEquals(expected, Text(root, "vnp_SecureHash"));
+        var response = Text(root, "vnp_ResponseCode");
         var status = Text(root, "vnp_TransactionStatus");
+        var codes = $"VNPay response={Code(response)} status={Code(status)} signed={signed}";
+        if (!signed || Text(root, "vnp_Command") != "querydr" ||
+            Text(root, "vnp_TmnCode") != merchant || Text(root, "vnp_TxnRef") != request.Reference)
+            return new(GatewayQueryOutcome.Unknown, "GatewayQueryUnverified", GatewayCode: codes);
+        var amount = Text(root, "vnp_Amount");
+        var amountMatches = decimal.TryParse(amount, NumberStyles.None, CultureInfo.InvariantCulture, out var cents) && cents == request.Amount * 100m;
+        // 91 = VNPay has no such transaction, so it may leave the transaction fields empty.
+        if (response == "91" && (amountMatches || amount.Length == 0))
+            return new(GatewayQueryOutcome.Unpaid, "GatewaySessionUnpaid", GatewayCode: codes);
+        if (!amountMatches || response != "00" || Text(root, "vnp_TransactionType") != "01")
+            return new(GatewayQueryOutcome.Unknown, "GatewayQueryUnverified", GatewayCode: codes);
         var id = Text(root, "vnp_TransactionNo");
         if (status == "00" && long.TryParse(id, out var transactionId) && transactionId > 0)
             return new(GatewayQueryOutcome.Succeeded, "GatewayVerifiedSuccess", id);
         if (status == "02") return new(GatewayQueryOutcome.Failed, "GatewayVerifiedFailure", id);
-        return new(GatewayQueryOutcome.Pending, "GatewayPendingOrReview", id);
+        if (status == "01") return new(GatewayQueryOutcome.Unpaid, "GatewaySessionUnpaid", GatewayCode: codes);
+        return new(GatewayQueryOutcome.Pending, "GatewayPendingOrReview", id, codes);
     }
 
     private async Task<GatewayQueryResult> MomoAsync(GatewayQueryRequest request)
@@ -123,6 +136,7 @@ public class PaymentQueryGateway(IConfiguration config, IHttpClientFactory clien
         return new(GatewayQueryOutcome.Pending, "GatewayPendingOrReview", id);
     }
 
+    private static string Code(string value) => value.Length == 2 && value.All(char.IsAsciiDigit) ? value : "none";
     private static string VnDate(DateTime utc) => new DateTimeOffset(utc).ToOffset(TimeSpan.FromHours(7)).ToString("yyyyMMddHHmmss", CultureInfo.InvariantCulture);
     private static string Text(JsonElement root, string key) => root.ValueKind == JsonValueKind.Object && root.TryGetProperty(key, out var value)
         ? value.ValueKind == JsonValueKind.String ? value.GetString() ?? "" : value.ValueKind == JsonValueKind.Number ? value.GetRawText() : "" : "";

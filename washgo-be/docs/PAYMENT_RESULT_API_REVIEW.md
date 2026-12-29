@@ -20,7 +20,7 @@ BE trả **303 See Other** tới trang FE:
 | `/payment/success?orderId=&purpose=&sessionId=` | Kết quả đã được xác minh (IPN hoặc query) và đã ghi đúng nghĩa vụ. Với purpose 1, đơn đã Paid. |
 | `/payment/failed?…` | Thất bại cuối cùng đã xác minh. Phiên tạo bị cổng từ chối cũng vào đây. |
 | `/payment/cancelled?…` | Khách hủy tại cổng, đã xác minh: VNPay `24`, MoMo `1006`. |
-| `/payment/pending?…` | Chưa có kết luận: IPN chưa đến, chờ xác minh. BE xếp **một** yêu cầu truy vấn cổng; không ghi nhận gì từ dữ liệu trình duyệt. |
+| `/payment/pending?…` | Chưa có kết luận: IPN chưa đến, chờ xác minh. BE xếp **một** yêu cầu truy vấn cổng; không ghi nhận tiền từ dữ liệu trình duyệt. Riêng VNPay: thất bại cuối cùng có chữ ký đúng và khớp số tiền thì đóng phiên ngay, không chờ IPN. |
 | `/payment/review?…` | Cần đối soát: tiền thu chưa áp dụng được, trùng thu, số tiền trên URL quay về không khớp, đã hoàn tiền. |
 | `/payment/pending` (không tham số) | Chữ ký sai/thiếu hoặc không nhận ra giao dịch. Không lộ đơn nào; FE hướng khách mở danh sách đơn. |
 

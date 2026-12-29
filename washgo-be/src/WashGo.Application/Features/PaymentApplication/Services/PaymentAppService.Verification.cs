@@ -1,5 +1,6 @@
 using System.Net;
 using Microsoft.Extensions.Configuration;
+using Microsoft.Extensions.Logging;
 using Volo.Abp;
 using Volo.Abp.Domain.Repositories;
 using Volo.Abp.Uow;
@@ -163,11 +164,20 @@ public partial class PaymentAppService : IPaymentVerificationRunner
         var op = await Verifications.FindAsync(id);
         if (op == null || !op.IsActive || op.LeaseToken != lease) return;
         var transaction = await _transactionRepo.GetForUpdateByReferenceAsync(query.Reference);
+        if (result.GatewayCode != null && result.Outcome is not (GatewayQueryOutcome.Succeeded or GatewayQueryOutcome.Failed))
+            Logger.LogInformation("Payment verification {OperationId}: {Outcome}, {GatewayCode}", id, result.Outcome, result.GatewayCode);
+        // Released only once the customer can no longer pay on the gateway page. Money reported later still goes to reconciliation.
+        var closeAt = transaction == null ? null : PaymentSessionRules.CloseAt(transaction, result.Outcome);
+        if (closeAt <= DateTime.UtcNow)
+        {
+            result = result with { Outcome = GatewayQueryOutcome.Failed };
+            closeAt = null;
+        }
         if (transaction == null) result = new(GatewayQueryOutcome.Unknown, "TransactionUnavailable");
         else if (result.Outcome is GatewayQueryOutcome.Succeeded or GatewayQueryOutcome.Failed)
         {
             await ApplyGatewayResultAsync(transaction, result.Outcome == GatewayQueryOutcome.Succeeded,
-                result.ProviderTransactionId, result.GatewayCode is { } code ? $"{code}: verified by gateway query" : result.ReasonCode, "Gateway query");
+                result.ProviderTransactionId, result.GatewayCode is { } code ? $"{code}: {(result.ReasonCode == "GatewayUnreachable" ? "session expired" : "verified by gateway query")}" : result.ReasonCode, "Gateway query");
         }
         if (transaction != null && (transaction.GatewayVerifiedAt.HasValue || transaction.VerifiedClosedAt.HasValue))
         {
@@ -180,7 +190,7 @@ public partial class PaymentAppService : IPaymentVerificationRunner
         {
             op.ReasonCode = result.ReasonCode;
             var max = Math.Clamp(_configuration.GetValue("Payment:Verification:MaxAttempts", 5), 1, 10);
-            if (op.Attempts >= max)
+            if (op.Attempts >= max && closeAt == null)
             {
                 op.State = "NeedsReview"; op.IsActive = false;
                 if (transaction != null)
@@ -191,7 +201,9 @@ public partial class PaymentAppService : IPaymentVerificationRunner
             else
             {
                 op.State = "Queued";
-                op.NextAttemptAt = DateTime.UtcNow.AddSeconds(Math.Min(900, 30 * Math.Pow(2, op.Attempts)) + Random.Shared.Next(0, 10));
+                op.NextAttemptAt = PaymentSessionRules.NextCheckAt(DateTime.UtcNow, op.Attempts, max, closeAt).AddSeconds(Random.Shared.Next(0, 10));
+                // Waiting for the deadline: leave retries for the closing check itself.
+                if (op.Attempts >= max) op.Attempts = 1;
             }
         }
         op.LeaseUntil = null; op.LeaseToken = null; op.UpdatedAt = DateTime.UtcNow;

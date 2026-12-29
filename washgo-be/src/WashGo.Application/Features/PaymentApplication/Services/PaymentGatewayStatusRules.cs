@@ -9,6 +9,7 @@ public static class PaymentGatewayStatusRules
 
     // https://sandbox.vnpayment.vn/apis/docs/thanh-toan-pay/pay.html
     // 01 unfinished, 04 reversal, 05/06 refund and 07 suspected transactions need verification.
+    // 15 is not in that table: the gateway returns it with status 02 when the customer stays past vnp_ExpireDate.
     public static bool IsVnPayFinalFailure(string response, string status) => status == "02" &&
-        (response is "09" or "10" or "11" or "12" or "13" or "24" or "51" or "65" or "75" or "79");
+        (response is "09" or "10" or "11" or "12" or "13" or "15" or "24" or "51" or "65" or "75" or "79");
 }
