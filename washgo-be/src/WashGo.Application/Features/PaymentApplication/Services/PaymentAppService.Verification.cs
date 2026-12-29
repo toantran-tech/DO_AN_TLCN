@@ -166,22 +166,18 @@ public partial class PaymentAppService : IPaymentVerificationRunner
         var transaction = await _transactionRepo.GetForUpdateByReferenceAsync(query.Reference);
         if (result.GatewayCode != null && result.Outcome is not (GatewayQueryOutcome.Succeeded or GatewayQueryOutcome.Failed))
             Logger.LogInformation("Payment verification {OperationId}: {Outcome}, {GatewayCode}", id, result.Outcome, result.GatewayCode);
-        // "Unpaid" is final only once the customer can no longer pay on the gateway page.
-        DateTime? closeAt = null;
-        if (transaction != null && result.Outcome == GatewayQueryOutcome.Unpaid)
+        // Released only once the customer can no longer pay on the gateway page. Money reported later still goes to reconciliation.
+        var closeAt = transaction == null ? null : PaymentSessionRules.CloseAt(transaction, result.Outcome);
+        if (closeAt <= DateTime.UtcNow)
         {
-            closeAt = PaymentSessionRules.UnpaidCloseAt(transaction);
-            if (closeAt <= DateTime.UtcNow)
-            {
-                result = result with { Outcome = GatewayQueryOutcome.Failed };
-                closeAt = null;
-            }
+            result = result with { Outcome = GatewayQueryOutcome.Failed };
+            closeAt = null;
         }
         if (transaction == null) result = new(GatewayQueryOutcome.Unknown, "TransactionUnavailable");
         else if (result.Outcome is GatewayQueryOutcome.Succeeded or GatewayQueryOutcome.Failed)
         {
             await ApplyGatewayResultAsync(transaction, result.Outcome == GatewayQueryOutcome.Succeeded,
-                result.ProviderTransactionId, result.GatewayCode is { } code ? $"{code}: verified by gateway query" : result.ReasonCode, "Gateway query");
+                result.ProviderTransactionId, result.GatewayCode is { } code ? $"{code}: {(result.ReasonCode == "GatewayUnreachable" ? "session expired" : "verified by gateway query")}" : result.ReasonCode, "Gateway query");
         }
         if (transaction != null && (transaction.GatewayVerifiedAt.HasValue || transaction.VerifiedClosedAt.HasValue))
         {

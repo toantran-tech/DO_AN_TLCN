@@ -70,7 +70,7 @@ foreach (var method in new[] { PaymentMethod.VnPay, PaymentMethod.Momo })
     {
         mode = scenario;
         var result = await query.QueryAsync(request with { Method = method });
-        var expected = scenario switch { "success" => GatewayQueryOutcome.Succeeded, "failure" => GatewayQueryOutcome.Failed, "pending" => method == PaymentMethod.VnPay ? GatewayQueryOutcome.Unpaid : GatewayQueryOutcome.Pending, _ => GatewayQueryOutcome.Unknown };
+        var expected = scenario switch { "success" => GatewayQueryOutcome.Succeeded, "failure" => GatewayQueryOutcome.Failed, "pending" => method == PaymentMethod.VnPay ? GatewayQueryOutcome.Unpaid : GatewayQueryOutcome.Pending, "timeout" => GatewayQueryOutcome.Unreachable, _ => GatewayQueryOutcome.Unknown };
         Check(result.Outcome == expected, $"{method}: unsafe {scenario} classification ({result.Outcome})");
     }
 }
