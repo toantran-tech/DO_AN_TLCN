@@ -20,7 +20,11 @@ public class PaymentQueryGateway(IConfiguration config, IHttpClientFactory clien
             return request.Method == PaymentMethod.VnPay ? await VnPayAsync(request) :
                 request.Method == PaymentMethod.Momo ? await MomoAsync(request) : new(GatewayQueryOutcome.Unknown, "UnsupportedGateway");
         }
-        catch (Exception ex) when (ex is HttpRequestException or TaskCanceledException or JsonException or InvalidOperationException or FormatException or OverflowException)
+        catch (Exception ex) when (ex is HttpRequestException or TaskCanceledException)
+        {
+            return new(GatewayQueryOutcome.Unreachable, "GatewayUnreachable", GatewayCode: $"{request.Method} unreachable ({ex.GetType().Name})");
+        }
+        catch (Exception ex) when (ex is JsonException or InvalidOperationException or FormatException or OverflowException)
         {
             return new(GatewayQueryOutcome.Unknown, "GatewayQueryUnverified");
         }

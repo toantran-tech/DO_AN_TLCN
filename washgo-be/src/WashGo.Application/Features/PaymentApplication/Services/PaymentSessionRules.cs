@@ -27,10 +27,18 @@ public static class PaymentSessionRules
     public static DateTime? GatewayExpiry(PaymentTransaction t) => t.GatewayExpiresAt ??
         (t.PaymentMethod == PaymentMethod.VnPay ? GatewayDate(t, "vnp_ExpireDate") : null);
 
-    /// <summary>Earliest time an authenticated "unpaid" answer may close the session; null when the deadline is unknown.</summary>
-    public static DateTime? UnpaidCloseAt(PaymentTransaction t) => GatewayExpiry(t) + UnpaidGrace;
+    /// <summary>Longer wait when the gateway cannot be asked: a payment is then only known from its IPN.</summary>
+    public static readonly TimeSpan UnreachableGrace = TimeSpan.FromMinutes(15);
 
-    /// <summary>Next gateway check: normal back-off, but never later than the time an unpaid session may be closed.</summary>
+    /// <summary>Earliest time this answer may close the session; null when it never may or the deadline is unknown.</summary>
+    public static DateTime? CloseAt(PaymentTransaction t, GatewayQueryOutcome outcome) => outcome switch
+    {
+        GatewayQueryOutcome.Unpaid => GatewayExpiry(t) + UnpaidGrace,
+        GatewayQueryOutcome.Unreachable => GatewayExpiry(t) + UnreachableGrace,
+        _ => null
+    };
+
+    /// <summary>Next gateway check: normal back-off, but never later than the time the session may be closed.</summary>
     public static DateTime NextCheckAt(DateTime now, int attempts, int maxAttempts, DateTime? closeAt)
     {
         var next = now.AddSeconds(Math.Min(900, 30 * Math.Pow(2, attempts)));

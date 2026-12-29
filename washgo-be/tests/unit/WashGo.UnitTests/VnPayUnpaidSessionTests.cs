@@ -72,15 +72,29 @@ public class VnPayUnpaidSessionTests
         Assert.False(PaymentOutcomeRules.IsCustomerCancellation($"{Query("91", "").GatewayCode}: verified by gateway query"));
 
     [Fact]
-    public void Session_may_close_five_minutes_after_the_gateway_deadline()
+    public void Session_closes_after_the_deadline_later_when_the_gateway_is_unreachable()
     {
         var stored = new PaymentTransaction { PaymentMethod = PaymentMethod.VnPay, GatewayExpiresAt = Now };
-        Assert.Equal(Now.AddMinutes(5), PaymentSessionRules.UnpaidCloseAt(stored));
         var fromUrl = new PaymentTransaction { PaymentMethod = PaymentMethod.VnPay,
             PaymentUrl = "https://pay.example/vpcpay.html?vnp_ExpireDate=20261229150000" };
-        Assert.Equal(Now.AddMinutes(5), PaymentSessionRules.UnpaidCloseAt(fromUrl));
-        Assert.Null(PaymentSessionRules.UnpaidCloseAt(new PaymentTransaction { PaymentMethod = PaymentMethod.VnPay }));
+        foreach (var t in new[] { stored, fromUrl })
+        {
+            Assert.Equal(Now.AddMinutes(5), PaymentSessionRules.CloseAt(t, GatewayQueryOutcome.Unpaid));
+            Assert.Equal(Now.AddMinutes(15), PaymentSessionRules.CloseAt(t, GatewayQueryOutcome.Unreachable));
+        }
     }
+
+    [Theory]
+    [InlineData(GatewayQueryOutcome.Unknown)]
+    [InlineData(GatewayQueryOutcome.Pending)]
+    public void Doubtful_answers_never_close_a_session(GatewayQueryOutcome outcome) =>
+        Assert.Null(PaymentSessionRules.CloseAt(new PaymentTransaction { PaymentMethod = PaymentMethod.VnPay, GatewayExpiresAt = Now }, outcome));
+
+    [Theory]
+    [InlineData(PaymentMethod.VnPay)]
+    [InlineData(PaymentMethod.Momo)]
+    public void Session_without_a_known_deadline_is_never_closed_by_time(PaymentMethod method) =>
+        Assert.Null(PaymentSessionRules.CloseAt(new PaymentTransaction { PaymentMethod = method }, GatewayQueryOutcome.Unreachable));
 
     [Fact]
     public void Checks_back_off_but_wait_for_the_deadline_instead_of_running_out()
