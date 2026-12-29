@@ -26,6 +26,8 @@ public class PaymentGatewayStatusRulesTests
     [InlineData("00", "00", false)]
     [InlineData("24", "01", false)]  // unfinished: needs verification
     [InlineData("07", "07", false)]  // suspected fraud: needs verification
+    [InlineData("15", "02", true)]   // stayed past the payment deadline
+    [InlineData("15", "01", false)]  // unfinished: needs verification
     [InlineData("99", "02", false)]  // unknown code with failed status
     public void VnPay_only_known_declines_are_final(string response, string status, bool expected)
     {

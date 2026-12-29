@@ -17,7 +17,8 @@ public partial class PaymentAppService
 {
     /// <summary>
     /// Browser return from VNPay/MoMo. Only a correctly signed return identifies the attempt; the page is then chosen from
-    /// the stored, verified state (IPN/query). A still-pending attempt returns to the order and queues a gateway query. Returns the FE URL to redirect to, or null when the FE origin is not configured safely.
+    /// the stored, verified state (IPN/query). A signed VNPay final failure is recorded first, because VNPay may send no IPN for it;
+    /// a success is never taken from the browser. A still-pending attempt returns to the order and queues a gateway query. Returns the FE URL to redirect to, or null when the FE origin is not configured safely.
     /// </summary>
     public async Task<string?> ResolveReturnRedirectAsync(PaymentMethod method, IReadOnlyDictionary<string, string> parameters)
     {
@@ -34,6 +35,9 @@ public partial class PaymentAppService
             {
                 reference = parameters.GetValueOrDefault("vnp_TxnRef");
                 amount = cents;
+                if (!string.IsNullOrWhiteSpace(reference) && PaymentGatewayStatusRules.IsVnPayFinalFailure(
+                        parameters.GetValueOrDefault("vnp_ResponseCode", ""), parameters.GetValueOrDefault("vnp_TransactionStatus", "")))
+                    await RecordVnPayReturnFailureAsync(reference, cents, parameters);
             }
         }
         else if (method == PaymentMethod.Momo && MomoReturn(parameters) is { } ret && _momo.VerifyIpn(ret))
@@ -62,6 +66,18 @@ public partial class PaymentAppService
         var path = page is PaymentOutcomeRules.PendingPage or PaymentOutcomeRules.ReviewPage
             ? $"/orders/{order.Id}" : $"/payment/{page}";
         return $"{frontend}{path}?orderId={order.Id}&purpose={(int)transaction.Purpose}&sessionId={transaction.Id}";
+    }
+
+    private async Task RecordVnPayReturnFailureAsync(string reference, long cents, IReadOnlyDictionary<string, string> parameters)
+    {
+        using var uow = UnitOfWorkManager.Begin(requiresNew: true, isTransactional: true);
+        var transaction = await _transactionRepo.GetForUpdateByReferenceAsync(reference);
+        if (transaction == null || transaction.PaymentMethod != PaymentMethod.VnPay || transaction.Status != PaymentTransactionStatus.Pending ||
+            cents != decimal.ToInt64(decimal.Round(transaction.Amount * 100m, 0, MidpointRounding.AwayFromZero)))
+            return;
+        await ApplyGatewayResultAsync(transaction, false, parameters.GetValueOrDefault("vnp_TransactionNo"),
+            $"VNPay response={parameters["vnp_ResponseCode"]}, status={parameters["vnp_TransactionStatus"]}", "VNPay");
+        await uow.CompleteAsync();
     }
 
     /// <summary>Customer read of one attempt (sessionId) or the latest attempt for the order and purpose. Never changes data.</summary>
