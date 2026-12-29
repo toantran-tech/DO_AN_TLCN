@@ -125,6 +125,15 @@ COMMIT;
     Check ((Location "/payment/vnpay-return?$failed") -eq "$Frontend/payment/failed?orderId=$o2&purpose=1&sessionId=$($p2.Session)") 'Final failure page.'
     $r=Result $o2 1 $p2.Session
     Check ($r.status -eq 'Failed' -and $r.reasonCode -eq 'GatewayDeclined' -and $r.capabilities.canRetry -and $r.verified) 'Failed result wrong.'
+    # Staying past the deadline: VNPay may send only the browser return (15/02) and no IPN.
+    $late=Start-Payment $o2 2
+    $wrongLate=VnPay-Query (VnPay-Fields $late.Reference ($late.Amount+1) '15' '02')
+    Location "/payment/vnpay-return?$wrongLate" | Out-Null
+    Check ((Result $o2 1 $late.Session).status -eq 'Pending') 'A failed return with another amount must not close the session.'
+    $expired=VnPay-Query (VnPay-Fields $late.Reference $late.Amount '15' '02')
+    Check ((Location "/payment/vnpay-return?$expired") -eq "$Frontend/payment/failed?orderId=$o2&purpose=1&sessionId=$($late.Session)") 'Signed final failure return must close the session.'
+    $r=Result $o2 1 $late.Session
+    Check ($r.status -eq 'Failed' -and $r.capabilities.canRetry) 'Payment must reopen after a signed failure return.'
 
     Write-Output '4. MoMo: customer cancellation verified by IPN -> cancelled; old attempt keeps its own result'
     $p3=Start-Payment $o2 3
