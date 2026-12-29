@@ -2,9 +2,9 @@
 
 ## AI-01 đến AI-04
 
-1. Sao chép `ai-acceptance.fixture.example.json` sang chỗ lưu dữ liệu test cục bộ. Thay ID và các giá trị mẫu bằng dữ liệu từ danh mục và chi tiết một đơn test thuộc Customer A. Các giá trị trong `service`, `locker` và `order` là dữ liệu đối chiếu ở thời điểm kiểm thử. Dùng đúng kiểu JSON của thẻ chatbot, nhất là đơn vị tính. Trạng thái đơn và thanh toán trong thẻ chatbot là tên enum. Các trường của đơn test cần ổn định trong suốt lượt chạy.
+1. Sao chép `tests/smoke/ai-acceptance.fixture.example.json` sang chỗ lưu dữ liệu test cục bộ. Thay ID và các giá trị mẫu bằng dữ liệu từ danh mục và chi tiết một đơn test thuộc Customer A. Các giá trị trong `service`, `locker` và `order` là dữ liệu đối chiếu ở thời điểm kiểm thử. Dùng đúng kiểu JSON của thẻ chatbot, nhất là đơn vị tính. Trạng thái đơn và thanh toán trong thẻ chatbot là tên enum. Các trường của đơn test cần ổn định trong suốt lượt chạy.
 2. Dùng môi trường test hoặc staging được phép với Customer A, Customer B và một tài khoản Admin riêng. Đặt `testFixturesOnly` thành `true` sau khi đã chọn đơn thử nghiệm. Thêm `-Login` để nhập email và mật khẩu ẩn trong PowerShell. Customer A phải sở hữu đơn trong fixture. Với phiên đã có JWT, có thể dùng các biến môi trường `WASHGO_TEST_CUSTOMER_A_TOKEN`, `WASHGO_TEST_CUSTOMER_B_TOKEN` và `WASHGO_TEST_ADMIN_TOKEN` rồi bỏ `-Login`. Nếu thiếu token Admin, runner ghi hai ca tương ứng là bỏ qua. Giữ thông tin xác thực ngoài fixture và báo cáo.
-3. Chạy từ thư mục backend bằng PowerShell. Bộ câu hỏi nằm trong `ai-acceptance-cases.json`. Nếu đã có `tests/ci/results/ai-metrics/ai-staging-fixture.json` từ lần đo trước, dùng tệp đó sau khi kiểm tra dữ liệu mẫu còn phù hợp. Trên máy mới, có thể kiểm tra cú pháp bằng `-Mode Validate -InputPath ./tests/smoke/ai-acceptance.fixture.example.json` trước khi tạo fixture thật.
+3. Chạy từ thư mục backend bằng PowerShell. Bộ câu hỏi nằm trong `tests/smoke/ai-acceptance-cases.json`. Nếu đã có `tests/ci/results/ai-metrics/ai-staging-fixture.json` từ lần đo trước, dùng tệp đó sau khi kiểm tra dữ liệu mẫu còn phù hợp. Trên máy mới, có thể kiểm tra cú pháp bằng `-Mode Validate -InputPath ./tests/smoke/ai-acceptance.fixture.example.json` trước khi tạo fixture thật.
 
 ```powershell
 $fixture = './tests/ci/results/ai-metrics/ai-staging-fixture.json'
@@ -27,7 +27,7 @@ Sau khi chấm các cột, tạo bản tổng hợp từ tệp kết quả đã 
 
 ## AI-05
 
-Đặt bản sao `AI05-verification.test.jsx` cạnh `CustomerChatbot.jsx` trong frontend. Từ thư mục frontend đã cài dependency theo lockfile, chạy:
+Đặt bản sao `tests/smoke/AI05-verification.test.jsx` cạnh `CustomerChatbot.jsx` trong frontend. Từ thư mục frontend đã cài dependency theo lockfile, chạy:
 
 ```powershell
 npm run test -- src/components/customer/chatbot/AI05-verification.test.jsx
