@@ -21,6 +21,22 @@ public static class PaymentSessionRules
             ? new DateTimeOffset(DateTime.SpecifyKind(date, DateTimeKind.Unspecified), TimeSpan.FromHours(7)).UtcDateTime : null;
     }
 
+    /// <summary>Time allowed after the gateway deadline for a payment made at the last moment to be reported.</summary>
+    public static readonly TimeSpan UnpaidGrace = TimeSpan.FromMinutes(5);
+
+    public static DateTime? GatewayExpiry(PaymentTransaction t) => t.GatewayExpiresAt ??
+        (t.PaymentMethod == PaymentMethod.VnPay ? GatewayDate(t, "vnp_ExpireDate") : null);
+
+    /// <summary>Earliest time an authenticated "unpaid" answer may close the session; null when the deadline is unknown.</summary>
+    public static DateTime? UnpaidCloseAt(PaymentTransaction t) => GatewayExpiry(t) + UnpaidGrace;
+
+    /// <summary>Next gateway check: normal back-off, but never later than the time an unpaid session may be closed.</summary>
+    public static DateTime NextCheckAt(DateTime now, int attempts, int maxAttempts, DateTime? closeAt)
+    {
+        var next = now.AddSeconds(Math.Min(900, 30 * Math.Pow(2, attempts)));
+        return closeAt.HasValue && (attempts >= maxAttempts || next > closeAt) ? closeAt.Value : next;
+    }
+
     public static PaymentSessionDto View(Guid orderId, PaymentPurpose purpose, IReadOnlyCollection<PaymentTransaction> blockers,
         DateTime now, bool live)
     {
@@ -34,7 +50,7 @@ public static class PaymentSessionRules
         var t = blockers.Single();
         dto.SessionId = t.Id; dto.PaymentMethod = t.PaymentMethod; dto.Amount = t.Amount;
         dto.PointsToRedeem = t.PointsToRedeem; dto.TransactionStatus = t.Status; dto.SessionState = t.SessionState;
-        dto.ExpiresAt = t.GatewayExpiresAt ?? (t.PaymentMethod == PaymentMethod.VnPay ? GatewayDate(t, "vnp_ExpireDate") : null);
+        dto.ExpiresAt = GatewayExpiry(t);
         dto.RequiresReconciliation = t.RequiresReconciliation;
         var creating = t.SessionState == PaymentSessionState.Creating &&
             t.CreatedOn >= new DateTimeOffset(now.AddMinutes(-2)).ToUnixTimeSeconds();
